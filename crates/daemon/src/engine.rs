@@ -4,10 +4,10 @@ use chrono::Utc;
 use eay_scraper_core::error::Result;
 use eay_scraper_core::extractor::DefaultExtractor;
 use eay_scraper_core::model::{Article, IngestionBatch};
-use eay_scraper_core::pipeline::{Extractor, Fetcher, StorageSink};
+use eay_scraper_core::pipeline::{Extractor, Fetcher, PageRenderer, RenderOptions, StorageSink};
 use eay_scraper_core::recipe::Recipe;
 use eay_scraper_core::url_norm::normalize_url;
-use eay_scraper_fetcher::{HttpFetcher, ProxyPool};
+use eay_scraper_fetcher::{ChromeRenderer, ChromeRendererConfig, HttpFetcher, ProxyPool};
 use eay_scraper_storage_sqlite::SqliteStorage;
 use futures::future::join_all;
 use std::sync::Arc;
@@ -22,6 +22,7 @@ pub struct EngineRuntime {
     config: DaemonConfig,
     recipes: RecipeRegistry,
     fetcher: Arc<HttpFetcher>,
+    renderer: Arc<ChromeRenderer>,
     extractor: Arc<DefaultExtractor>,
     storage: SqliteStorage,
 }
@@ -37,11 +38,14 @@ impl EngineRuntime {
             Duration::from_millis(800),
         ));
         let extractor = Arc::new(DefaultExtractor::new());
+        // Lazy: Chrome hanya di-launch saat recipe `requires_js` pertama kali dipakai
+        let renderer = Arc::new(ChromeRenderer::new(ChromeRendererConfig::default()));
 
         Ok(Self {
             config,
             recipes,
             fetcher,
+            renderer,
             extractor,
             storage,
         })
@@ -70,7 +74,7 @@ impl EngineRuntime {
             None
         };
 
-        let html = self.fetcher.fetch_text(&canonical).await?;
+        let html = fetch_html(&*self.fetcher, &*self.renderer, &canonical, recipe.as_ref()).await?;
         let article = self.extractor.extract(&html, &canonical, recipe.as_ref())?;
 
         // Simpan ke storage
@@ -139,6 +143,7 @@ impl EngineRuntime {
         for item in items_to_fetch {
             let sem = Arc::clone(&semaphore);
             let fetcher = Arc::clone(&self.fetcher);
+            let renderer = Arc::clone(&self.renderer);
             let extractor = Arc::clone(&self.extractor);
             let storage = self.storage.clone();
             let recipe_clone = recipe.clone();
@@ -146,7 +151,7 @@ impl EngineRuntime {
             tasks.push(tokio::spawn(async move {
                 let _permit = sem.acquire().await.unwrap();
 
-                match fetcher.fetch_text(&item.canonical_url).await {
+                match fetch_html(&*fetcher, &*renderer, &item.canonical_url, Some(&recipe_clone)).await {
                     Ok(html) => {
                         match extractor.extract(&html, &item.canonical_url, Some(&recipe_clone)) {
                             Ok(mut article) => {
@@ -234,5 +239,71 @@ impl EngineRuntime {
 
             let _ = self.run_all_providers().await;
         }
+    }
+}
+
+/// Ambil HTML artikel: render via headless browser jika recipe `requires_js`,
+/// fallback ke HTTP biasa bila render gagal (Chrome tidak ada, timeout, dll).
+async fn fetch_html(
+    fetcher: &dyn Fetcher,
+    renderer: &dyn PageRenderer,
+    url: &str,
+    recipe: Option<&Recipe>,
+) -> Result<String> {
+    if recipe.is_some_and(|r| r.requires_js) {
+        let parsed = url::Url::parse(url)?;
+        match renderer.render_page(&parsed, &RenderOptions::default()).await {
+            Ok(page) => return Ok(page.html),
+            Err(e) => warn!("JS render failed for {}, falling back to HTTP: {}", url, e),
+        }
+    }
+    fetcher.fetch_text(url).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use eay_scraper_core::error::ScraperError;
+    use eay_scraper_core::model::FeedItem;
+    use eay_scraper_core::pipeline::RenderedPage;
+
+    struct FakeHttp;
+    #[async_trait]
+    impl Fetcher for FakeHttp {
+        async fn fetch_text(&self, _: &str) -> Result<String> {
+            Ok("http".into())
+        }
+        async fn fetch_feed_items(&self, _: &str, _: &str) -> Result<Vec<FeedItem>> {
+            Ok(vec![])
+        }
+    }
+
+    struct FakeRender(bool);
+    #[async_trait]
+    impl PageRenderer for FakeRender {
+        async fn render_page(&self, url: &url::Url, _: &RenderOptions) -> Result<RenderedPage> {
+            if self.0 {
+                Ok(RenderedPage { final_url: url.to_string(), html: "js".into() })
+            } else {
+                Err(ScraperError::Render("boom".into()))
+            }
+        }
+    }
+
+    fn recipe(requires_js: bool) -> Recipe {
+        Recipe::from_yaml(&format!(
+            "id: t\nname: t\nbase_url: https://x.test\nrequires_js: {requires_js}\nselectors: {{}}\n"
+        ))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn routes_by_requires_js_and_falls_back() {
+        let u = "https://x.test/a";
+        assert_eq!(fetch_html(&FakeHttp, &FakeRender(true), u, Some(&recipe(true))).await.unwrap(), "js");
+        assert_eq!(fetch_html(&FakeHttp, &FakeRender(false), u, Some(&recipe(true))).await.unwrap(), "http");
+        assert_eq!(fetch_html(&FakeHttp, &FakeRender(true), u, Some(&recipe(false))).await.unwrap(), "http");
+        assert_eq!(fetch_html(&FakeHttp, &FakeRender(true), u, None).await.unwrap(), "http");
     }
 }

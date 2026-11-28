@@ -19,4 +19,7 @@ nonzero_ext.workspace = true
 rss.workspace = true
 atom_syndication.workspace = true
 chrono.workspace = true
+chromiumoxide = "0.9.1"
 
+futures.workspace = true
+serde_json.workspace = true

@@ -7,4 +7,5 @@ pub mod url_norm;
 
 pub use error::ScraperError;
 pub use model::{Article, FeedItem, IngestionBatch, ProviderMetadata};
+pub use pipeline::{PageRenderer, RenderOptions, RenderedPage};
 pub use recipe::Recipe;

@@ -42,3 +42,42 @@ pub trait StorageSink: Send + Sync {
     /// Mengambil total hitungan artikel tersimpan
     async fn count_articles(&self, provider_id: Option<&str>) -> Result<usize>;
 }
+
+/// Opsi per-render untuk halaman yang butuh eksekusi JavaScript
+#[derive(Debug, Clone)]
+pub struct RenderOptions {
+    /// Batas total waktu navigasi + hooks
+    pub timeout: std::time::Duration,
+    /// Tunggu sampai selector CSS ini muncul di DOM
+    pub wait_for_selector: Option<String>,
+    /// Jumlah scroll ke bawah (untuk infinite loading)
+    pub scroll_passes: u32,
+    /// JavaScript kustom yang dieksekusi setelah load, sebelum HTML diambil
+    pub script: Option<String>,
+}
+
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self {
+            timeout: std::time::Duration::from_secs(30),
+            wait_for_selector: None,
+            scroll_passes: 0,
+            script: None,
+        }
+    }
+}
+
+/// Hasil render halaman oleh headless browser
+#[derive(Debug, Clone)]
+pub struct RenderedPage {
+    /// URL akhir setelah redirect
+    pub final_url: String,
+    /// HTML DOM setelah hidrasi client-side
+    pub html: String,
+}
+
+/// Abstraksi rendering halaman via headless browser (SPA / client-side hydration)
+#[async_trait]
+pub trait PageRenderer: Send + Sync {
+    async fn render_page(&self, url: &url::Url, options: &RenderOptions) -> Result<RenderedPage>;
+}
