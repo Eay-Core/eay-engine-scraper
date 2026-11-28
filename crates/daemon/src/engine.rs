@@ -5,6 +5,7 @@ use eay_scraper_core::error::Result;
 use eay_scraper_core::extractor::DefaultExtractor;
 use eay_scraper_core::model::{Article, IngestionBatch};
 use eay_scraper_core::pipeline::{Extractor, Fetcher, PageRenderer, RenderOptions, StorageSink};
+use eay_scraper_core::queue::{JobKind, QueueBackend};
 use eay_scraper_core::recipe::Recipe;
 use eay_scraper_core::url_norm::normalize_url;
 use eay_scraper_fetcher::{ChromeRenderer, ChromeRendererConfig, HttpFetcher, ProxyPool};
@@ -25,6 +26,7 @@ pub struct EngineRuntime {
     renderer: Arc<ChromeRenderer>,
     extractor: Arc<DefaultExtractor>,
     storage: SqliteStorage,
+    queue: Arc<dyn QueueBackend>,
 }
 
 impl EngineRuntime {
@@ -33,6 +35,7 @@ impl EngineRuntime {
         recipes.load_all().await?;
 
         let storage = SqliteStorage::open(&config.db_path)?;
+        let queue = crate::queue::open_queue(config.queue_url.as_deref(), &config.db_path)?;
         let fetcher = Arc::new(HttpFetcher::new(
             ProxyPool::new(),
             Duration::from_millis(800),
@@ -48,6 +51,7 @@ impl EngineRuntime {
             renderer,
             extractor,
             storage,
+            queue,
         })
     }
 
@@ -61,6 +65,76 @@ impl EngineRuntime {
 
     pub fn config(&self) -> &DaemonConfig {
         &self.config
+    }
+
+    pub fn queue(&self) -> &Arc<dyn QueueBackend> {
+        &self.queue
+    }
+
+    /// Antrekan satu job. `None` jika job identik masih menunggu/berjalan.
+    pub async fn enqueue(&self, kind: JobKind) -> Result<Option<String>> {
+        self.queue.enqueue(kind, self.config.job_max_attempts).await
+    }
+
+    /// Jalankan satu job dari antrean
+    async fn execute_job(&self, kind: &JobKind) -> Result<()> {
+        match kind {
+            JobKind::Provider { provider_id } => {
+                let recipe = self.recipes.get_recipe(provider_id).await.ok_or_else(|| {
+                    eay_scraper_core::ScraperError::Recipe(format!("recipe not found: {provider_id}"))
+                })?;
+                let batch = self.run_provider(&recipe).await?;
+                // Semua item gagal = kemungkinan situs down/ban -> retry nanti
+                if batch.new_items == 0 && batch.failed_items > 0 {
+                    return Err(eay_scraper_core::ScraperError::Internal(format!(
+                        "all {} items failed for {provider_id}",
+                        batch.failed_items
+                    )));
+                }
+                Ok(())
+            }
+            JobKind::Url { url, recipe_id } => {
+                self.scrape_single_url(url, recipe_id.as_deref()).await.map(|_| ())
+            }
+        }
+    }
+
+    /// Worker: tarik job -> jalankan -> ack/nack. Berjalan selamanya.
+    pub async fn run_worker(self: Arc<Self>, worker_id: String) {
+        let visibility = Duration::from_secs(self.config.job_visibility_secs);
+        info!("Queue worker {} started", worker_id);
+        loop {
+            let job = match self.queue.lease(&worker_id, visibility).await {
+                Ok(Some(job)) => job,
+                Ok(None) => {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+                Err(e) => {
+                    error!("[{}] lease failed: {}", worker_id, e);
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    continue;
+                }
+            };
+
+            let started = std::time::Instant::now();
+            let outcome = self.execute_job(&job.kind).await;
+            let res = match &outcome {
+                Ok(()) => self.queue.ack(&job.id).await,
+                Err(e) => self.queue.nack(&job.id, &e.to_string()).await,
+            };
+            info!(
+                worker = %worker_id, job = %job.id, attempt = job.attempts, max = job.max_attempts,
+                ms = started.elapsed().as_millis() as u64, ok = outcome.is_ok(),
+                "job finished {:?}", job.kind
+            );
+            if let Err(e) = outcome {
+                warn!("[{}] job {} failed (attempt {}/{}): {}", worker_id, job.id, job.attempts, job.max_attempts, e);
+            }
+            if let Err(e) = res {
+                error!("[{}] ack/nack failed for {}: {}", worker_id, job.id, e);
+            }
+        }
     }
 
     /// Jalankan scraping untuk satu URL tunggal secara langsung (bisa dengan atau tanpa recipe)
@@ -94,6 +168,7 @@ impl EngineRuntime {
 
         // 1. Discovery: Kumpulkan feed items dari semua endpoint feed yang terdaftar
         let mut discovered_items = Vec::new();
+        let mut feed_errors = Vec::new();
         for feed_url in &recipe.feeds {
             match self.fetcher.fetch_feed_items(&recipe.id, feed_url).await {
                 Ok(items) => {
@@ -102,8 +177,18 @@ impl EngineRuntime {
                 }
                 Err(e) => {
                     warn!("Error fetching feed {}: {}", feed_url, e);
+                    feed_errors.push(format!("{feed_url}: {e}"));
                 }
             }
+        }
+
+        // Semua feed gagal = provider tidak terjangkau; jangan dilaporkan sebagai sukses kosong
+        if !recipe.feeds.is_empty() && feed_errors.len() == recipe.feeds.len() {
+            return Err(eay_scraper_core::ScraperError::Network(format!(
+                "all feeds failed for {}: {}",
+                recipe.id,
+                feed_errors.join("; ")
+            )));
         }
 
         batch.total_discovered = discovered_items.len();
@@ -222,12 +307,18 @@ impl EngineRuntime {
         batches
     }
 
-    /// Background loop daemon yang berjalan berkala
+    /// Background loop daemon: scheduler berkala mengantrekan semua provider,
+    /// `queue_workers` worker mengeksekusinya
     pub async fn start_background_loop(self: Arc<Self>) {
         info!(
-            "Starting continuous daemon loop with interval: {} seconds",
-            self.config.scrape_interval_secs
+            "Starting continuous daemon loop with interval: {} seconds, {} workers",
+            self.config.scrape_interval_secs, self.config.queue_workers
         );
+
+        for i in 0..self.config.queue_workers.max(1) {
+            let worker_id = format!("{}-{}", std::process::id(), i);
+            tokio::spawn(Arc::clone(&self).run_worker(worker_id));
+        }
 
         let mut interval = tokio::time::interval(Duration::from_secs(self.config.scrape_interval_secs));
         loop {
@@ -237,7 +328,11 @@ impl EngineRuntime {
             // Reload recipes jika ada file baru di-drop ke folder recipes/
             let _ = self.recipes.load_all().await;
 
-            let _ = self.run_all_providers().await;
+            for recipe in self.recipes.list_recipes().await {
+                if let Err(e) = self.enqueue(JobKind::Provider { provider_id: recipe.id.clone() }).await {
+                    error!("Failed to enqueue provider {}: {}", recipe.id, e);
+                }
+            }
         }
     }
 }

@@ -22,6 +22,14 @@ struct Cli {
     #[arg(short, long, default_value = "recipes")]
     recipes: String,
 
+    /// Backend antrean job: sqlite://<path> | memory:// (default: SQLite di --db)
+    #[arg(long, env = "EAY_QUEUE_URL")]
+    queue_url: Option<String>,
+
+    /// Jumlah worker antrean per proses
+    #[arg(long, env = "EAY_QUEUE_WORKERS", default_value_t = 2)]
+    workers: usize,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -102,17 +110,20 @@ async fn main() -> Result<()> {
     let mut config = DaemonConfig::default();
     config.db_path = cli.db;
     config.recipes_dir = cli.recipes;
+    config.queue_url = cli.queue_url;
+    config.queue_workers = cli.workers;
+
+    if let Commands::Daemon { host, port, interval } = &cli.command {
+        config.http_host = host.clone();
+        config.http_port = *port;
+        config.scrape_interval_secs = *interval;
+    }
 
     let runtime = Arc::new(EngineRuntime::new(config.clone()).await?);
 
     match cli.command {
-        Commands::Daemon { host, port, interval } => {
+        Commands::Daemon { host, port, .. } => {
             info!("Starting EAY Engine Scraper Daemon on {}:{}", host, port);
-            let mut daemon_cfg = config;
-            daemon_cfg.http_host = host.clone();
-            daemon_cfg.http_port = port;
-            daemon_cfg.scrape_interval_secs = interval;
-
             let rt_clone = Arc::clone(&runtime);
             tokio::spawn(async move {
                 rt_clone.start_background_loop().await;

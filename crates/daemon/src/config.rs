@@ -8,6 +8,15 @@ pub struct DaemonConfig {
     pub recipes_dir: String,
     pub scrape_interval_secs: u64,
     pub max_concurrent_tasks: usize,
+    /// Backend antrean job, dipilih dari skema URL: `sqlite://<path>` atau `memory://`.
+    /// `None` = SQLite di `db_path`. Backend baru didaftarkan di `queue::open_queue`.
+    pub queue_url: Option<String>,
+    /// Jumlah worker yang menarik job dari antrean per proses
+    pub queue_workers: usize,
+    /// Percobaan maksimum sebelum job masuk dead-letter queue
+    pub job_max_attempts: u32,
+    /// Lama job "dipegang" worker sebelum dianggap hilang dan diklaim ulang
+    pub job_visibility_secs: u64,
 }
 
 impl Default for DaemonConfig {
@@ -19,6 +28,10 @@ impl Default for DaemonConfig {
             recipes_dir: "recipes".to_string(),
             scrape_interval_secs: 300, // 5 menit per siklus
             max_concurrent_tasks: 4,
+            queue_url: None,
+            queue_workers: 2,
+            job_max_attempts: 3,
+            job_visibility_secs: 600,
         }
     }
 }

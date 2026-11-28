@@ -43,6 +43,8 @@ pub fn create_router(runtime: Arc<EngineRuntime>) -> Router {
         .route("/api/v1/recipes/reload", post(reload_recipes_handler))
         .route("/api/v1/scrape/url", post(scrape_url_handler))
         .route("/api/v1/scrape/provider/:id", post(scrape_provider_handler))
+        .route("/api/v1/queue", get(queue_stats_handler))
+        .route("/api/v1/queue/dead", get(dead_letters_handler))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(runtime)
@@ -157,25 +159,55 @@ async fn scrape_provider_handler(
     State(runtime): State<Arc<EngineRuntime>>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
-    if let Some(recipe) = runtime.recipes().get_recipe(&id).await {
-        let provider_id = id.clone();
-        tokio::spawn(async move {
-            if let Err(e) = runtime.run_provider(&recipe).await {
-                tracing::error!("Error running provider trigger {}: {}", provider_id, e);
-            }
-        });
-
-        (
-            StatusCode::ACCEPTED,
-            Json(serde_json::json!({ "status": "triggered", "provider": id })),
-        )
-            .into_response()
+    if runtime.recipes().get_recipe(&id).await.is_some() {
+        let kind = eay_scraper_core::queue::JobKind::Provider { provider_id: id.clone() };
+        match runtime.enqueue(kind).await {
+            Ok(job_id) => (
+                StatusCode::ACCEPTED,
+                Json(serde_json::json!({
+                    "status": if job_id.is_some() { "queued" } else { "already_queued" },
+                    "provider": id,
+                    "job_id": job_id,
+                })),
+            )
+                .into_response(),
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+                .into_response(),
+        }
     } else {
         (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": "Recipe not found" })),
         )
             .into_response()
+    }
+}
+
+async fn queue_stats_handler(State(runtime): State<Arc<EngineRuntime>>) -> impl IntoResponse {
+    match runtime.queue().stats().await {
+        Ok(stats) => Json(serde_json::to_value(stats).unwrap()).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn dead_letters_handler(
+    State(runtime): State<Arc<EngineRuntime>>,
+    Query(params): Query<ListArticlesQuery>,
+) -> impl IntoResponse {
+    match runtime.queue().dead_letters(params.limit.unwrap_or(50).min(500)).await {
+        Ok(jobs) => Json(serde_json::to_value(jobs).unwrap()).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+            .into_response(),
     }
 }
 
