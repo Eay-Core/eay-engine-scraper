@@ -8,7 +8,10 @@ use eay_scraper_core::pipeline::{Extractor, Fetcher, PageRenderer, RenderOptions
 use eay_scraper_core::queue::{JobKind, QueueBackend};
 use eay_scraper_core::recipe::Recipe;
 use eay_scraper_core::url_norm::normalize_url;
-use eay_scraper_fetcher::{ChromeRenderer, ChromeRendererConfig, HttpFetcher, ProxyPool};
+use eay_scraper_core::url_norm::hash_canonical_url;
+use eay_scraper_fetcher::{
+    ChromeRenderer, ChromeRendererConfig, CrawlConfig, Crawler, DiscoveredUrl, HttpFetcher, ProxyPool,
+};
 use eay_scraper_storage_sqlite::SqliteStorage;
 use futures::future::join_all;
 use std::sync::Arc;
@@ -135,6 +138,33 @@ impl EngineRuntime {
                 error!("[{}] ack/nack failed for {}: {}", worker_id, job.id, e);
             }
         }
+    }
+
+    /// Crawl satu domain (robots.txt -> sitemap -> link following).
+    /// Bila `enqueue`, URL baru (belum ada di storage) dimasukkan ke antrean sebagai job `Url`.
+    pub async fn crawl_domain(
+        &self,
+        target: &str,
+        config: CrawlConfig,
+        recipe_id: Option<&str>,
+        enqueue: bool,
+    ) -> Result<CrawlReport> {
+        let discovered = Crawler::new(&self.fetcher, config).crawl(target).await?;
+        let mut report = CrawlReport { discovered: discovered.len(), ..Default::default() };
+        if enqueue {
+            for d in &discovered {
+                if self.storage.contains_hash(&hash_canonical_url(&d.url)).await? {
+                    report.already_stored += 1;
+                    continue;
+                }
+                let kind = JobKind::Url { url: d.url.clone(), recipe_id: recipe_id.map(str::to_string) };
+                if self.enqueue(kind).await?.is_some() {
+                    report.enqueued += 1;
+                }
+            }
+        }
+        report.urls = discovered;
+        Ok(report)
     }
 
     /// Jalankan scraping untuk satu URL tunggal secara langsung (bisa dengan atau tanpa recipe)
@@ -335,6 +365,14 @@ impl EngineRuntime {
             }
         }
     }
+}
+
+#[derive(Debug, Default, serde::Serialize)]
+pub struct CrawlReport {
+    pub discovered: usize,
+    pub already_stored: usize,
+    pub enqueued: usize,
+    pub urls: Vec<DiscoveredUrl>,
 }
 
 /// Ambil HTML artikel: render via headless browser jika recipe `requires_js`,

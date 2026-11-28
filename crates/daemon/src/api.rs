@@ -43,6 +43,7 @@ pub fn create_router(runtime: Arc<EngineRuntime>) -> Router {
         .route("/api/v1/recipes/reload", post(reload_recipes_handler))
         .route("/api/v1/scrape/url", post(scrape_url_handler))
         .route("/api/v1/scrape/provider/:id", post(scrape_provider_handler))
+        .route("/api/v1/crawl", post(crawl_handler))
         .route("/api/v1/queue", get(queue_stats_handler))
         .route("/api/v1/queue/dead", get(dead_letters_handler))
         .layer(CorsLayer::permissive())
@@ -183,6 +184,41 @@ async fn scrape_provider_handler(
             Json(serde_json::json!({ "error": "Recipe not found" })),
         )
             .into_response()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CrawlRequest {
+    /// Domain atau URL root, misal `example.com`
+    pub target: String,
+    pub max_depth: Option<u32>,
+    pub max_pages: Option<usize>,
+    pub recipe_id: Option<String>,
+    /// Masukkan URL baru ke antrean scraping (default: true)
+    pub enqueue: Option<bool>,
+}
+
+async fn crawl_handler(
+    State(runtime): State<Arc<EngineRuntime>>,
+    Json(req): Json<CrawlRequest>,
+) -> impl IntoResponse {
+    let mut cfg = eay_scraper_fetcher::CrawlConfig::default();
+    if let Some(d) = req.max_depth {
+        cfg.max_depth = d.min(5);
+    }
+    if let Some(p) = req.max_pages {
+        cfg.max_pages = p.clamp(1, 10_000);
+    }
+    match runtime
+        .crawl_domain(&req.target, cfg, req.recipe_id.as_deref(), req.enqueue.unwrap_or(true))
+        .await
+    {
+        Ok(report) => Json(serde_json::to_value(report).unwrap()).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+            .into_response(),
     }
 }
 

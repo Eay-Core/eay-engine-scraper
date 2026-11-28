@@ -75,14 +75,14 @@ impl HttpFetcher {
     }
 }
 
-#[async_trait]
-impl Fetcher for HttpFetcher {
-    async fn fetch_text(&self, url: &str) -> Result<String> {
+impl HttpFetcher {
+    /// GET dengan rate limit per domain + retry; mengembalikan response sukses (2xx)
+    async fn send_with_retry(&self, url: &str, delay: Option<Duration>) -> Result<reqwest::Response> {
         let parsed_url = Url::parse(url)?;
         let domain = parsed_url.host_str().unwrap_or("unknown");
 
         // Hormati rate limit per domain
-        self.limiter.wait(domain, None).await;
+        self.limiter.wait(domain, delay).await;
 
         let mut attempt = 0;
         let mut last_err = String::new();
@@ -100,8 +100,7 @@ impl Fetcher for HttpFetcher {
                 Ok(resp) => {
                     let status = resp.status();
                     if status.is_success() {
-                        let text = resp.text().await.map_err(|e| ScraperError::Network(e.to_string()))?;
-                        return Ok(text);
+                        return Ok(resp);
                     } else if status.as_u16() == 429 {
                         warn!("Rate limited (429) on {}, waiting backoff...", domain);
                         tokio::time::sleep(Duration::from_secs(2u64.pow(attempt))).await;
@@ -125,6 +124,27 @@ impl Fetcher for HttpFetcher {
             "Failed after {} attempts to fetch {}: {}",
             self.max_retries, url, last_err
         )))
+    }
+
+    /// Ambil body mentah (untuk konten biner seperti `sitemap.xml.gz`).
+    /// `delay` menimpa jeda default per domain (misal dari `Crawl-delay` robots.txt).
+    pub async fn fetch_bytes(&self, url: &str, delay: Option<Duration>) -> Result<Vec<u8>> {
+        let resp = self.send_with_retry(url, delay).await?;
+        let bytes = resp.bytes().await.map_err(|e| ScraperError::Network(e.to_string()))?;
+        Ok(bytes.to_vec())
+    }
+
+    /// Seperti `fetch_text` tapi dengan jeda per domain kustom
+    pub async fn fetch_text_with_delay(&self, url: &str, delay: Option<Duration>) -> Result<String> {
+        let resp = self.send_with_retry(url, delay).await?;
+        resp.text().await.map_err(|e| ScraperError::Network(e.to_string()))
+    }
+}
+
+#[async_trait]
+impl Fetcher for HttpFetcher {
+    async fn fetch_text(&self, url: &str) -> Result<String> {
+        self.fetch_text_with_delay(url, None).await
     }
 
     async fn fetch_feed_items(&self, provider_id: &str, feed_url: &str) -> Result<Vec<FeedItem>> {
