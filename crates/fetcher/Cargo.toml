@@ -19,13 +19,17 @@ nonzero_ext.workspace = true
 rss.workspace = true
 atom_syndication.workspace = true
 chrono.workspace = true
-chromiumoxide = "0.9.1"
+chromiumoxide = { workspace = true, optional = true }
 
 futures.workspace = true
 serde_json.workspace = true
-quick-xml = "0.41"
-flate2 = "1.1"
+quick-xml.workspace = true
+flate2.workspace = true
 regex.workspace = true
 scraper.workspace = true
 serde.workspace = true
-metrics = "0.24"
+metrics.workspace = true
+
+[features]
+default = ["headless"]
+headless = ["dep:chromiumoxide"]

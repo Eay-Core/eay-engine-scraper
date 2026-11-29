@@ -213,28 +213,32 @@ pub struct CrawlRequest {
     pub max_depth: Option<u32>,
     pub max_pages: Option<usize>,
     pub recipe_id: Option<String>,
-    /// Masukkan URL baru ke antrean scraping (default: true)
-    pub enqueue: Option<bool>,
 }
 
 async fn crawl_handler(
     State(runtime): State<Arc<EngineRuntime>>,
     Json(req): Json<CrawlRequest>,
 ) -> impl IntoResponse {
-    let mut cfg = eay_scraper_fetcher::CrawlConfig::default();
-    if let Some(d) = req.max_depth {
-        cfg.max_depth = d.min(5);
-    }
-    if let Some(p) = req.max_pages {
-        cfg.max_pages = p.clamp(1, 10_000);
-    }
-    match runtime
-        .crawl_domain(&req.target, cfg, req.recipe_id.as_deref(), req.enqueue.unwrap_or(true))
-        .await
-    {
-        Ok(report) => Json(serde_json::to_value(report).unwrap()).into_response(),
+    // Crawl bisa makan menit (polite delay), jadi dijalankan worker, bukan di dalam request
+    let defaults = eay_scraper_fetcher::CrawlConfig::default();
+    let kind = eay_scraper_core::queue::JobKind::Crawl {
+        target: req.target.clone(),
+        max_depth: req.max_depth.unwrap_or(defaults.max_depth).min(5),
+        max_pages: req.max_pages.unwrap_or(defaults.max_pages).clamp(1, 10_000),
+        recipe_id: req.recipe_id,
+    };
+    match runtime.enqueue(kind).await {
+        Ok(job_id) => (
+            StatusCode::ACCEPTED,
+            Json(serde_json::json!({
+                "status": if job_id.is_some() { "queued" } else { "already_queued" },
+                "target": req.target,
+                "job_id": job_id,
+            })),
+        )
+            .into_response(),
         Err(e) => (
-            StatusCode::BAD_REQUEST,
+            StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": e.to_string() })),
         )
             .into_response(),

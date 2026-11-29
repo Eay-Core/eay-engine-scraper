@@ -23,6 +23,8 @@ pub struct ChromeRendererConfig {
     pub launch_timeout: Duration,
     /// Masking fingerprint otomasi + perilaku mirip manusia (jitter viewport, gerak mouse, jeda acak)
     pub stealth: bool,
+    /// Proxy upstream tanpa kredensial (`scheme://host:port`) untuk semua tab
+    pub proxy: Option<String>,
 }
 
 impl Default for ChromeRendererConfig {
@@ -33,6 +35,7 @@ impl Default for ChromeRendererConfig {
             executable: None,
             launch_timeout: Duration::from_secs(20),
             stealth: true,
+            proxy: None,
         }
     }
 }
@@ -74,6 +77,9 @@ impl ChromeRenderer {
                         std::process::id(),
                         self as *const Self as usize
                     )));
+                if let Some(proxy) = &self.config.proxy {
+                    builder = builder.arg(format!("--proxy-server={proxy}"));
+                }
                 if self.config.stealth {
                     builder = builder.arg("--disable-blink-features=AutomationControlled");
                 }

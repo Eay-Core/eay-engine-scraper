@@ -11,6 +11,8 @@ pub enum JobKind {
     Provider { provider_id: String },
     /// Scrape satu URL
     Url { url: String, recipe_id: Option<String> },
+    /// Crawl satu domain lalu antrekan URL baru sebagai job `Url`
+    Crawl { target: String, max_depth: u32, max_pages: usize, recipe_id: Option<String> },
 }
 
 impl JobKind {
@@ -19,6 +21,16 @@ impl JobKind {
         match self {
             JobKind::Provider { provider_id } => format!("provider:{provider_id}"),
             JobKind::Url { url, .. } => format!("url:{url}"),
+            JobKind::Crawl { target, .. } => format!("crawl:{target}"),
+        }
+    }
+
+    /// Label pendek untuk metrics / log
+    pub fn label(&self) -> &'static str {
+        match self {
+            JobKind::Provider { .. } => "provider",
+            JobKind::Url { .. } => "url",
+            JobKind::Crawl { .. } => "crawl",
         }
     }
 }
