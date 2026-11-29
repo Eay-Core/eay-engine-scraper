@@ -36,3 +36,24 @@ Komponen yang membedah muatan mentah menjadi struktur Article berdasarkan aturan
 
 ### Sink
 Muara atau saluran tujuan pengiriman data Article yang telah diproses dan tervalidasi (seperti database lokal, message queue, atau plugin API).
+
+### Ingest Mode
+Cara sebuah Recipe mengambil isi: `article` membuka halaman setiap item Feed lalu menjalankan Extractor; `feed_only` menyimpan item Feed apa adanya sebagai Article tanpa membuka halaman (untuk channel sosial, Feed topik, atau Provider yang memblokir halaman artikel).
+
+### Channel
+Sumber non-portal-berita yang diakses lewat Feed atau API resmi, seperti akun YouTube, Mastodon, Bluesky, channel Telegram publik, atau akun Threads/Instagram milik pemegang token. Channel selalu memakai Ingest Mode `feed_only`.
+
+### Renderer
+Komponen yang membuka halaman di headless browser dan mengembalikan HTML setelah JavaScript dijalankan. Dipakai untuk Recipe yang membutuhkan rendering sisi klien; bila gagal, Fetcher biasa menjadi cadangan.
+
+### Job
+Satu unit pekerjaan dalam antrean: sweep satu Provider, scrape satu URL, atau crawl satu domain. Job dikunci (*lease*) oleh satu worker, lalu ditandai selesai, dijadwalkan ulang dengan jeda, atau dipindah ke dead-letter queue setelah percobaan habis.
+
+### Dead-Letter Queue (DLQ)
+Kumpulan Job yang gagal melebihi batas percobaan dan tidak dicoba lagi secara otomatis. Menjadi titik pemeriksaan manual untuk Provider yang rusak, diblokir, atau token yang kedaluwarsa.
+
+### Crawler
+Komponen penemuan URL dalam satu domain: membaca robots.txt, sitemap, lalu mengikuti tautan sampai kedalaman tertentu sambil menghormati aturan robots dan menyesuaikan kecepatan per host. URL baru diteruskan sebagai Job.
+
+### Proxy Pool
+Kumpulan proxy upstream yang dipakai bergiliran oleh Fetcher dan Renderer. Proxy yang gagal berturut-turut dikarantina sementara; engine tidak pernah beralih ke koneksi langsung saat semua proxy bermasalah.
