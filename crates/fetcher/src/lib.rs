@@ -2,6 +2,7 @@ pub mod client;
 pub mod crawler;
 pub mod feed;
 pub mod limiter;
+pub mod meta;
 pub mod proxy;
 #[cfg(feature = "headless")]
 pub mod renderer;

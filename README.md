@@ -106,6 +106,8 @@ Dengan `mode: feed_only`, item feed langsung disimpan sebagai Article tanpa memb
 | Telegram (channel publik) | `https://t.me/s/<channel>` |
 | Google News (topik) | `https://news.google.com/rss/search?q=<kata>&hl=id&gl=ID&ceid=ID:id` |
 | Media yang memblokir halaman artikel | RSS biasa (judul + ringkasan) |
+| Threads (akun sendiri) | `meta-threads://me` + env `EAY_THREADS_TOKEN`, lihat [docs/meta-setup.md](docs/meta-setup.md) |
+| Instagram (akun Business/Creator sendiri) | `meta-instagram://me` + env `EAY_INSTAGRAM_TOKEN`, lihat [docs/meta-setup.md](docs/meta-setup.md) |
 
 ```yaml
 id: "telegram-kompascom"

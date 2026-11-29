@@ -183,6 +183,26 @@ impl HttpFetcher {
     }
 }
 
+impl HttpFetcher {
+    /// Graph API Meta: request langsung (bukan lewat send_with_retry) karena URL membawa token
+    /// dan send_with_retry me-log URL. Error HTTP API dibaca dari body JSON-nya.
+    async fn fetch_meta(&self, platform: crate::meta::MetaPlatform, provider_id: &str) -> Result<Vec<FeedItem>> {
+        let token = platform.token_from_env()?;
+        let resp = self
+            .client
+            .get(platform.request_url(&token))
+            .send()
+            .await
+            // without_url: error reqwest memuat URL lengkap (beserta token) bila tidak dibuang
+            .map_err(|e| ScraperError::Network(format!("{platform:?} API: {}", e.without_url())))?;
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| ScraperError::Network(format!("{platform:?} API: {}", e.without_url())))?;
+        crate::meta::parse_meta_response(platform, provider_id, &body)
+    }
+}
+
 #[async_trait]
 impl Fetcher for HttpFetcher {
     async fn fetch_text(&self, url: &str) -> Result<String> {
@@ -191,6 +211,9 @@ impl Fetcher for HttpFetcher {
 
     async fn fetch_feed_items(&self, provider_id: &str, feed_url: &str) -> Result<Vec<FeedItem>> {
         info!("Fetching feed for [{}] from {}", provider_id, feed_url);
+        if let Some(platform) = crate::meta::MetaPlatform::from_feed_url(feed_url) {
+            return self.fetch_meta(platform, provider_id).await;
+        }
         let content = self.fetch_text(feed_url).await?;
         parse_feed_content(provider_id, content.as_bytes())
     }
