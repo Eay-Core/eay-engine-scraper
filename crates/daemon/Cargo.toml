@@ -7,7 +7,7 @@ authors.workspace = true
 
 [dependencies]
 eay-scraper-core.workspace = true
-eay-scraper-fetcher.workspace = true
+eay-scraper-fetcher = { workspace = true, default-features = false }
 eay-scraper-storage-sqlite.workspace = true
 tokio.workspace = true
 async-trait.workspace = true
@@ -24,5 +24,9 @@ chrono.workspace = true
 futures.workspace = true
 
 url.workspace = true
-metrics-exporter-prometheus = { version = "0.18.3", default-features = false }
-metrics = "0.24"
+metrics-exporter-prometheus.workspace = true
+metrics.workspace = true
+
+[features]
+default = ["headless"]
+headless = ["eay-scraper-fetcher/headless"]

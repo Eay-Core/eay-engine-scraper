@@ -11,12 +11,16 @@ path = "src/main.rs"
 
 [dependencies]
 eay-scraper-core.workspace = true
-eay-scraper-fetcher.workspace = true
+eay-scraper-fetcher = { workspace = true, default-features = false }
 eay-scraper-storage-sqlite.workspace = true
-eay-scraper-daemon.workspace = true
+eay-scraper-daemon = { workspace = true, default-features = false }
 clap.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
+
+[features]
+default = ["headless"]
+headless = ["eay-scraper-daemon/headless"]

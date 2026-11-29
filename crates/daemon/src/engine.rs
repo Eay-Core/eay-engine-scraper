@@ -9,9 +9,7 @@ use eay_scraper_core::queue::{JobKind, QueueBackend};
 use eay_scraper_core::recipe::Recipe;
 use eay_scraper_core::url_norm::normalize_url;
 use eay_scraper_core::url_norm::hash_canonical_url;
-use eay_scraper_fetcher::{
-    ChromeRenderer, ChromeRendererConfig, CrawlConfig, Crawler, DiscoveredUrl, HttpFetcher, ProxyPool,
-};
+use eay_scraper_fetcher::{CrawlConfig, Crawler, DiscoveredUrl, HttpFetcher, ProxyPool};
 use eay_scraper_storage_sqlite::SqliteStorage;
 use futures::future::join_all;
 use std::sync::Arc;
@@ -26,7 +24,8 @@ pub struct EngineRuntime {
     config: DaemonConfig,
     recipes: RecipeRegistry,
     fetcher: Arc<HttpFetcher>,
-    renderer: Arc<ChromeRenderer>,
+    /// `None` bila build tanpa fitur `headless` atau proxy butuh kredensial
+    renderer: Option<Arc<dyn PageRenderer>>,
     extractor: Arc<DefaultExtractor>,
     storage: SqliteStorage,
     queue: Arc<dyn QueueBackend>,
@@ -44,8 +43,7 @@ impl EngineRuntime {
             Duration::from_millis(800),
         ));
         let extractor = Arc::new(DefaultExtractor::new());
-        // Lazy: Chrome hanya di-launch saat recipe `requires_js` pertama kali dipakai
-        let renderer = Arc::new(ChromeRenderer::new(ChromeRendererConfig::default()));
+        let renderer = build_renderer(&config.proxies);
 
         Ok(Self {
             config,
@@ -105,6 +103,12 @@ impl EngineRuntime {
             JobKind::Url { url, recipe_id } => {
                 self.scrape_single_url(url, recipe_id.as_deref()).await.map(|_| ())
             }
+            JobKind::Crawl { target, max_depth, max_pages, recipe_id } => {
+                let cfg = CrawlConfig { max_depth: *max_depth, max_pages: *max_pages, ..Default::default() };
+                let report = self.crawl_domain(target, cfg, recipe_id.as_deref(), true).await?;
+                info!("Crawl {}: {} discovered, {} enqueued", target, report.discovered, report.enqueued);
+                Ok(())
+            }
         }
     }
 
@@ -132,10 +136,7 @@ impl EngineRuntime {
                 Ok(()) => self.queue.ack(&job.id, &worker_id).await,
                 Err(e) => self.queue.nack(&job.id, &worker_id, &e.to_string()).await,
             };
-            let kind_label = match &job.kind {
-                JobKind::Provider { .. } => "provider",
-                JobKind::Url { .. } => "url",
-            };
+            let kind_label = job.kind.label();
             metrics::counter!("eay_jobs_total", "kind" => kind_label, "ok" => outcome.is_ok().to_string()).increment(1);
             metrics::histogram!("eay_job_duration_seconds", "kind" => kind_label).record(started.elapsed().as_secs_f64());
             info!(
@@ -190,7 +191,7 @@ impl EngineRuntime {
             None
         };
 
-        let html = fetch_html(&*self.fetcher, &*self.renderer, &canonical, recipe.as_ref()).await?;
+        let html = fetch_html(&*self.fetcher, self.renderer.as_deref(), &canonical, recipe.as_ref()).await?;
         let article = self.extractor.extract(&html, &canonical, recipe.as_ref())?;
 
         // Simpan ke storage
@@ -270,7 +271,7 @@ impl EngineRuntime {
         for item in items_to_fetch {
             let sem = Arc::clone(&semaphore);
             let fetcher = Arc::clone(&self.fetcher);
-            let renderer = Arc::clone(&self.renderer);
+            let renderer = self.renderer.clone();
             let extractor = Arc::clone(&self.extractor);
             let storage = self.storage.clone();
             let recipe_clone = recipe.clone();
@@ -278,7 +279,7 @@ impl EngineRuntime {
             tasks.push(tokio::spawn(async move {
                 let _permit = sem.acquire().await.unwrap();
 
-                match fetch_html(&*fetcher, &*renderer, &item.canonical_url, Some(&recipe_clone)).await {
+                match fetch_html(&*fetcher, renderer.as_deref(), &item.canonical_url, Some(&recipe_clone)).await {
                     Ok(html) => {
                         match extractor.extract(&html, &item.canonical_url, Some(&recipe_clone)) {
                             Ok(mut article) => {
@@ -387,15 +388,40 @@ pub struct CrawlReport {
     pub urls: Vec<DiscoveredUrl>,
 }
 
+/// Chrome di-launch lazy saat recipe `requires_js` pertama kali dipakai.
+/// Chrome harus lewat proxy yang sama dengan HTTP agar IP asli tidak bocor; `--proxy-server`
+/// tidak mendukung `user:pass@`, jadi proxy berkredensial menonaktifkan renderer.
+#[cfg(feature = "headless")]
+fn build_renderer(proxies: &[String]) -> Option<Arc<dyn PageRenderer>> {
+    use eay_scraper_fetcher::{ChromeRenderer, ChromeRendererConfig};
+    // shortcut: satu browser = satu proxy (proxy pertama), tanpa rotasi; upgrade bila render volume tinggi
+    let proxy = match proxies.first() {
+        None => None,
+        Some(p) => match url::Url::parse(p) {
+            Ok(u) if u.username().is_empty() && u.password().is_none() => Some(p.clone()),
+            _ => {
+                warn!("Proxy needs credentials; JS rendering disabled, requires_js recipes use HTTP via proxy");
+                return None;
+            }
+        },
+    };
+    Some(Arc::new(ChromeRenderer::new(ChromeRendererConfig { proxy, ..Default::default() })))
+}
+
+#[cfg(not(feature = "headless"))]
+fn build_renderer(_proxies: &[String]) -> Option<Arc<dyn PageRenderer>> {
+    None
+}
+
 /// Ambil HTML artikel: render via headless browser jika recipe `requires_js`,
 /// fallback ke HTTP biasa bila render gagal (Chrome tidak ada, timeout, dll).
 async fn fetch_html(
     fetcher: &dyn Fetcher,
-    renderer: &dyn PageRenderer,
+    renderer: Option<&dyn PageRenderer>,
     url: &str,
     recipe: Option<&Recipe>,
 ) -> Result<String> {
-    if recipe.is_some_and(|r| r.requires_js) {
+    if let Some(renderer) = renderer.filter(|_| recipe.is_some_and(|r| r.requires_js)) {
         let parsed = url::Url::parse(url)?;
         match renderer.render_page(&parsed, &RenderOptions::default()).await {
             Ok(page) => return Ok(page.html),
@@ -446,9 +472,19 @@ mod tests {
     #[tokio::test]
     async fn routes_by_requires_js_and_falls_back() {
         let u = "https://x.test/a";
-        assert_eq!(fetch_html(&FakeHttp, &FakeRender(true), u, Some(&recipe(true))).await.unwrap(), "js");
-        assert_eq!(fetch_html(&FakeHttp, &FakeRender(false), u, Some(&recipe(true))).await.unwrap(), "http");
-        assert_eq!(fetch_html(&FakeHttp, &FakeRender(true), u, Some(&recipe(false))).await.unwrap(), "http");
-        assert_eq!(fetch_html(&FakeHttp, &FakeRender(true), u, None).await.unwrap(), "http");
+        let (ok, fail) = (FakeRender(true), FakeRender(false));
+        assert_eq!(fetch_html(&FakeHttp, Some(&ok), u, Some(&recipe(true))).await.unwrap(), "js");
+        assert_eq!(fetch_html(&FakeHttp, Some(&fail), u, Some(&recipe(true))).await.unwrap(), "http");
+        assert_eq!(fetch_html(&FakeHttp, Some(&ok), u, Some(&recipe(false))).await.unwrap(), "http");
+        assert_eq!(fetch_html(&FakeHttp, Some(&ok), u, None).await.unwrap(), "http");
+        assert_eq!(fetch_html(&FakeHttp, None, u, Some(&recipe(true))).await.unwrap(), "http");
+    }
+
+    #[cfg(feature = "headless")]
+    #[test]
+    fn credentialed_proxy_disables_renderer_instead_of_leaking_ip() {
+        assert!(build_renderer(&[]).is_some());
+        assert!(build_renderer(&["http://1.2.3.4:8080".into()]).is_some());
+        assert!(build_renderer(&["http://u:p@1.2.3.4:8080".into()]).is_none());
     }
 }

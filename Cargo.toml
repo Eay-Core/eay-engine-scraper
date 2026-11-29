@@ -62,3 +62,10 @@ uuid = { version = "1.10", features = ["v4", "serde"] }
 rand = "0.8"
 governor = "0.6"
 nonzero_ext = "0.3"
+
+# Headless, crawler & telemetry
+chromiumoxide = "0.9.1"
+quick-xml = "0.41"
+flate2 = "1.1"
+metrics = "0.24"
+metrics-exporter-prometheus = { version = "0.18.3", default-features = false }
