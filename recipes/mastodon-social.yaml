@@ -1,0 +1,11 @@
+# Akun Mastodon: https://<instance>/@<user>.rss, bisa banyak akun di `feeds`
+id: "mastodon-social"
+name: "Mastodon: @Mastodon"
+base_url: "https://mastodon.social"
+category: "social"
+country: "GLOBAL"
+rate_limit_ms: 2000
+mode: feed_only
+feeds:
+  - "https://mastodon.social/@Mastodon.rss"
+selectors: {}

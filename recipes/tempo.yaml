@@ -1,0 +1,13 @@
+# Halaman artikel Tempo membalas 403 ke HTTP biasa; RSS memuat judul + ringkasan, jadi feed_only.
+# Untuk isi lengkap: ganti ke mode article + requires_js: true (render via Chrome).
+id: "tempo"
+name: "Tempo"
+base_url: "https://www.tempo.co"
+category: "news"
+country: "ID"
+rate_limit_ms: 1500
+mode: feed_only
+feeds:
+  - "https://rss.tempo.co/nasional"
+  - "https://rss.tempo.co/bisnis"
+selectors: {}

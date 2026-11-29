@@ -226,6 +226,7 @@ async fn main() -> Result<()> {
                 country: Some(country),
                 rate_limit_ms: 1000,
                 requires_js: false,
+                mode: Default::default(),
                 feeds: if feed.is_empty() {
                     vec![format!("{}/rss", base_url.trim_end_matches('/'))]
                 } else {

@@ -1,0 +1,17 @@
+id: "okezone"
+name: "Okezone"
+base_url: "https://www.okezone.com"
+category: "news"
+country: "ID"
+rate_limit_ms: 1500
+feeds:
+  - "https://www.okezone.com/rss"
+selectors:
+  title: "h1"
+  content: "div#contentx, div.read, article"
+  summary: "meta[name='description']"
+  top_image: "meta[property='og:image']"
+  drop_elements:
+    - "script"
+    - "style"
+    - ".baca-juga"

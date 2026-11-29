@@ -253,6 +253,25 @@ impl EngineRuntime {
             }
         }
 
+        // feed_only: isi sudah ada di feed, simpan langsung tanpa membuka link (tanpa batas 15)
+        if recipe.mode == eay_scraper_core::recipe::IngestMode::FeedOnly {
+            for item in items_to_fetch {
+                let article = Article::from_feed_item(item, recipe.country.clone());
+                match self.storage.save_article(&article).await {
+                    Ok(()) => {
+                        batch.new_items += 1;
+                        batch.articles.push(article);
+                    }
+                    Err(e) => {
+                        error!("Failed to save feed item {}: {}", article.canonical_url, e);
+                        batch.failed_items += 1;
+                    }
+                }
+            }
+            info!("[{}] feed_only: {} saved, {} failed", recipe.id, batch.new_items, batch.failed_items);
+            return Ok(batch);
+        }
+
         // Ambil maksimal 15 item terbaru per batch run agar responsif dan tidak memicu ban
         if items_to_fetch.len() > 15 {
             info!("Capping new items to fetch at 15 for safety");

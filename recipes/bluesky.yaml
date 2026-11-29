@@ -1,0 +1,11 @@
+# Akun Bluesky: https://bsky.app/profile/<handle>/rss
+id: "bluesky"
+name: "Bluesky: @bsky.app"
+base_url: "https://bsky.app"
+category: "social"
+country: "GLOBAL"
+rate_limit_ms: 2000
+mode: feed_only
+feeds:
+  - "https://bsky.app/profile/bsky.app/rss"
+selectors: {}

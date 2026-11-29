@@ -94,6 +94,29 @@ selectors:
     - ".ads-container"
 ```
 
+### Mode `feed_only` (sosial media & feed berisi lengkap)
+
+Dengan `mode: feed_only`, item feed langsung disimpan sebagai Article tanpa membuka link-nya. Cocok untuk:
+
+| Channel | Format feed |
+|---|---|
+| YouTube | `https://www.youtube.com/feeds/videos.xml?channel_id=<id>` |
+| Mastodon | `https://<instance>/@<user>.rss` |
+| Bluesky | `https://bsky.app/profile/<handle>/rss` |
+| Telegram (channel publik) | `https://t.me/s/<channel>` |
+| Google News (topik) | `https://news.google.com/rss/search?q=<kata>&hl=id&gl=ID&ceid=ID:id` |
+| Media yang memblokir halaman artikel | RSS biasa (judul + ringkasan) |
+
+```yaml
+id: "telegram-kompascom"
+name: "Telegram: Kompas.com"
+base_url: "https://t.me"
+mode: feed_only
+feeds:
+  - "https://t.me/s/kompascom"
+selectors: {}
+```
+
 ---
 
 ## 📚 Domain & Architecture Docs

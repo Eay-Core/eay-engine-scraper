@@ -1,0 +1,11 @@
+# Topic monitoring: ganti `q=` untuk topik lain. Item berisi judul + sumber, link ke artikel asli.
+id: "google-news-ekonomi-id"
+name: "Google News: ekonomi Indonesia"
+base_url: "https://news.google.com"
+category: "news"
+country: "ID"
+rate_limit_ms: 2000
+mode: feed_only
+feeds:
+  - "https://news.google.com/rss/search?q=ekonomi+indonesia&hl=id&gl=ID&ceid=ID:id"
+selectors: {}

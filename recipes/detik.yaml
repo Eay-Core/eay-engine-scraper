@@ -1,0 +1,22 @@
+id: "detik"
+name: "detikNews"
+base_url: "https://news.detik.com"
+category: "news"
+country: "ID"
+rate_limit_ms: 1000
+feeds:
+  - "https://news.detik.com/berita/rss"
+selectors:
+  title: "h1.detail__title, h1"
+  content: "div.detail__body-text, div.detail__body"
+  author: "div.detail__author"
+  published_at: "div.detail__date"
+  summary: "meta[name='description']"
+  top_image: "meta[property='og:image']"
+  tags: "div.detail__body-tag a"
+  drop_elements:
+    - "script"
+    - "style"
+    - ".parallaxindetail"
+    - ".linksisip"
+    - ".detail__body-tag"
