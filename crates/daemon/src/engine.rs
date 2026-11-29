@@ -129,8 +129,8 @@ impl EngineRuntime {
             let started = std::time::Instant::now();
             let outcome = self.execute_job(&job.kind).await;
             let res = match &outcome {
-                Ok(()) => self.queue.ack(&job.id).await,
-                Err(e) => self.queue.nack(&job.id, &e.to_string()).await,
+                Ok(()) => self.queue.ack(&job.id, &worker_id).await,
+                Err(e) => self.queue.nack(&job.id, &worker_id, &e.to_string()).await,
             };
             let kind_label = match &job.kind {
                 JobKind::Provider { .. } => "provider",

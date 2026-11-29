@@ -104,7 +104,8 @@ impl ChromeRenderer {
         let browser = self.browser().await?;
         let page = browser.new_page("about:blank").await.map_err(render_err)?;
 
-        let result = async {
+        // Timeout membungkus kerja di tab saja, agar tab tetap ditutup saat waktu habis
+        let work = async {
             if self.config.stealth {
                 apply_stealth(browser, &page).await?;
             }
@@ -147,8 +148,10 @@ impl ChromeRenderer {
                 .flatten()
                 .unwrap_or_else(|| url.to_string());
             Ok(RenderedPage { final_url, html })
-        }
-        .await;
+        };
+        let result = tokio::time::timeout(opts.timeout, work)
+            .await
+            .unwrap_or_else(|_| Err(ScraperError::Render(format!("render timeout after {:?}: {url}", opts.timeout))));
 
         if let Err(e) = page.close().await {
             warn!("Failed to close tab for {url}: {e}");
@@ -202,9 +205,7 @@ fn render_err(e: chromiumoxide::error::CdpError) -> ScraperError {
 #[async_trait]
 impl PageRenderer for ChromeRenderer {
     async fn render_page(&self, url: &Url, options: &RenderOptions) -> Result<RenderedPage> {
-        tokio::time::timeout(options.timeout, self.render_inner(url, options))
-            .await
-            .map_err(|_| ScraperError::Render(format!("render timeout after {:?}: {url}", options.timeout)))?
+        self.render_inner(url, options).await
     }
 }
 

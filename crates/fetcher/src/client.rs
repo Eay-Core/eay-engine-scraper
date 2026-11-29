@@ -124,8 +124,10 @@ impl HttpFetcher {
             metrics::histogram!("eay_http_request_duration_seconds", "proxy" => proxy_label.clone())
                 .record(started.elapsed().as_secs_f64());
 
-            // 403/407/429 dari proxy = kemungkinan proxy diblokir/kredensial salah
-            let proxy_ok = matches!(&result, Ok(r) if !matches!(r.status().as_u16(), 403 | 407 | 429));
+            // Hanya sinyal milik proxy: 407 (auth proxy) atau gagal konek/timeout.
+            // 403/429 dari situs target bukan salah proxy — kalau dihitung, satu situs anti-bot
+            // bisa mengkarantina semua proxy sehat.
+            let proxy_ok = matches!(&result, Ok(r) if r.status().as_u16() != 407);
             if let Some(p) = &proxy {
                 if proxy_ok {
                     self.proxy_pool.report_success(p);

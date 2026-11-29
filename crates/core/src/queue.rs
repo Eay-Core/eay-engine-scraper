@@ -61,11 +61,12 @@ pub trait QueueBackend: Send + Sync {
     /// `visibility` habis (misal worker crash), job otomatis bisa diklaim worker lain.
     async fn lease(&self, worker_id: &str, visibility: Duration) -> Result<Option<Job>>;
 
-    /// Tandai job selesai
-    async fn ack(&self, job_id: &str) -> Result<()>;
+    /// Tandai job selesai. No-op bila lease sudah berpindah ke worker lain.
+    async fn ack(&self, job_id: &str, worker_id: &str) -> Result<()>;
 
-    /// Tandai job gagal: dijadwalkan ulang dengan backoff, atau masuk DLQ jika percobaan habis
-    async fn nack(&self, job_id: &str, error: &str) -> Result<()>;
+    /// Tandai job gagal: dijadwalkan ulang dengan backoff, atau masuk DLQ jika percobaan habis.
+    /// No-op bila lease sudah berpindah ke worker lain.
+    async fn nack(&self, job_id: &str, worker_id: &str, error: &str) -> Result<()>;
 
     async fn stats(&self) -> Result<QueueStats>;
 

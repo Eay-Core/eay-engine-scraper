@@ -91,10 +91,7 @@ impl<'a> Crawler<'a> {
             .await
         {
             Ok(txt) => Robots::parse(&txt, ROBOTS_AGENT),
-            Err(e) => {
-                debug!("robots.txt unavailable for {host}: {e}");
-                Robots::allow_all()
-            }
+            Err(e) => robots_on_error(&host, &e)?,
         };
         politeness.set_floor(robots.crawl_delay);
 
@@ -205,6 +202,20 @@ impl<'a> Crawler<'a> {
         let d = DiscoveredUrl { url: canonical, depth, lastmod };
         found.push(d.clone());
         frontier.push(FrontierItem(d));
+    }
+}
+
+/// RFC 9309 §2.3.1: robots.txt 4xx = tidak ada aturan (boleh semua);
+/// 5xx / tidak terjangkau = anggap dilarang semua, jadi crawl dihentikan.
+fn robots_on_error(host: &str, e: &ScraperError) -> Result<Robots> {
+    match e {
+        ScraperError::HttpStatus { code, .. } if (400..500).contains(code) => {
+            debug!("robots.txt {code} for {host}: no rules");
+            Ok(Robots::allow_all())
+        }
+        _ => Err(ScraperError::Network(format!(
+            "robots.txt unreachable for {host} ({e}); treating site as disallowed"
+        ))),
     }
 }
 
@@ -362,6 +373,16 @@ mod tests {
             found,
             [("/".into(), 0), ("/a".into(), 1), ("/a/deep".into(), 2), ("/b".into(), 1), ("/img.png".into(), 1)]
         );
+    }
+
+    #[tokio::test]
+    async fn robots_5xx_disallows_crawl_but_404_allows() {
+        let down = serve(|_| HashMap::from([("/robots.txt", (503, b"busy".to_vec()))])).await;
+        let f = HttpFetcher::new(ProxyPool::new(), Duration::ZERO);
+        assert!(Crawler::new(&f, cfg(0)).crawl(&down).await.is_err());
+
+        let missing = serve(|_| HashMap::from([("/", (200, b"<p>home</p>".to_vec()))])).await;
+        assert_eq!(paths(&Crawler::new(&f, cfg(0)).crawl(&missing).await.unwrap()), [("/".into(), 0)]);
     }
 
     #[test]

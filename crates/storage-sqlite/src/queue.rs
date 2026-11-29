@@ -145,28 +145,30 @@ impl QueueBackend for SqliteQueue {
         .await
     }
 
-    async fn ack(&self, job_id: &str) -> Result<()> {
+    async fn ack(&self, job_id: &str, worker_id: &str) -> Result<()> {
         let id = job_id.to_string();
+        let worker = worker_id.to_string();
         self.with_conn(move |c| {
             c.execute(
                 "UPDATE queue_jobs SET status = 'done', lease_until = NULL, updated_at = ?2
-                 WHERE id = ?1 AND status = 'leased'",
-                params![id, now_ms()],
+                 WHERE id = ?1 AND status = 'leased' AND worker_id = ?3",
+                params![id, now_ms(), worker],
             )?;
             Ok(())
         })
         .await
     }
 
-    async fn nack(&self, job_id: &str, error: &str) -> Result<()> {
+    async fn nack(&self, job_id: &str, worker_id: &str, error: &str) -> Result<()> {
         let id = job_id.to_string();
+        let worker = worker_id.to_string();
         let err = error.to_string();
         self.with_conn(move |c| {
             let now = now_ms();
             let attempts: Option<(u32, u32)> = c
                 .query_row(
-                    "SELECT attempts, max_attempts FROM queue_jobs WHERE id = ?1 AND status = 'leased'",
-                    params![id],
+                    "SELECT attempts, max_attempts FROM queue_jobs WHERE id = ?1 AND status = 'leased' AND worker_id = ?2",
+                    params![id, worker],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?;
@@ -244,7 +246,7 @@ mod tests {
         assert!(q.enqueue(provider("a"), 3).await.unwrap().is_some());
         assert!(q.enqueue(provider("a"), 3).await.unwrap().is_none());
         let job = q.lease("w1", Duration::from_secs(30)).await.unwrap().unwrap();
-        q.ack(&job.id).await.unwrap();
+        q.ack(&job.id, "w1").await.unwrap();
         // Setelah selesai, job yang sama boleh diantrekan lagi
         assert!(q.enqueue(provider("a"), 3).await.unwrap().is_some());
     }
@@ -267,7 +269,7 @@ mod tests {
         let q = SqliteQueue::in_memory().unwrap();
         q.enqueue(provider("a"), 2).await.unwrap();
         let j = q.lease("w", Duration::from_secs(30)).await.unwrap().unwrap();
-        q.nack(&j.id, "boom 1").await.unwrap();
+        q.nack(&j.id, "w", "boom 1").await.unwrap();
         // Masih dalam backoff -> belum bisa diklaim
         assert!(q.lease("w", Duration::from_secs(30)).await.unwrap().is_none());
         assert_eq!(q.stats().await.unwrap().pending, 1);
@@ -275,12 +277,29 @@ mod tests {
         // Percepat backoff untuk test
         q.with_conn(|c| c.execute("UPDATE queue_jobs SET run_at = 0", [])).await.unwrap();
         let j = q.lease("w", Duration::from_secs(30)).await.unwrap().unwrap();
-        q.nack(&j.id, "boom 2").await.unwrap();
+        q.nack(&j.id, "w", "boom 2").await.unwrap();
 
         let dead = q.dead_letters(10).await.unwrap();
         assert_eq!(dead.len(), 1);
         assert_eq!(dead[0].last_error.as_deref(), Some("boom 2"));
         assert_eq!(q.stats().await.unwrap(), QueueStats { dead: 1, ..Default::default() });
+    }
+
+    #[tokio::test]
+    async fn stale_worker_cannot_ack_or_nack_after_lease_moved() {
+        let q = SqliteQueue::in_memory().unwrap();
+        q.enqueue(provider("a"), 3).await.unwrap();
+        let j = q.lease("w1", Duration::from_millis(20)).await.unwrap().unwrap();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        q.lease("w2", Duration::from_secs(30)).await.unwrap().unwrap();
+
+        // w1 bangun terlambat: hasilnya tidak boleh menimpa lease milik w2
+        q.ack(&j.id, "w1").await.unwrap();
+        q.nack(&j.id, "w1", "late").await.unwrap();
+        assert_eq!(q.stats().await.unwrap(), QueueStats { leased: 1, ..Default::default() });
+
+        q.ack(&j.id, "w2").await.unwrap();
+        assert_eq!(q.stats().await.unwrap(), QueueStats { done: 1, ..Default::default() });
     }
 
     #[tokio::test]
@@ -307,7 +326,7 @@ mod tests {
                 tokio::spawn(async move {
                     let mut got = Vec::new();
                     while let Some(j) = q.lease(&format!("w{w}"), Duration::from_secs(30)).await.unwrap() {
-                        q.ack(&j.id).await.unwrap();
+                        q.ack(&j.id, &format!("w{w}")).await.unwrap();
                         got.push(j.id);
                     }
                     got
