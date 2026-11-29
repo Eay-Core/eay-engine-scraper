@@ -17,6 +17,8 @@ pub struct DaemonConfig {
     pub job_max_attempts: u32,
     /// Lama job "dipegang" worker sebelum dianggap hilang dan diklaim ulang
     pub job_visibility_secs: u64,
+    /// Proxy upstream (`http://`, `https://`, `socks5://`, boleh dengan `user:pass@`). Kosong = direct.
+    pub proxies: Vec<String>,
 }
 
 impl Default for DaemonConfig {
@@ -32,6 +34,7 @@ impl Default for DaemonConfig {
             queue_workers: 2,
             job_max_attempts: 3,
             job_visibility_secs: 600,
+            proxies: Vec::new(),
         }
     }
 }

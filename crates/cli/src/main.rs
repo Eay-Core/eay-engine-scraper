@@ -30,6 +30,10 @@ struct Cli {
     #[arg(long, env = "EAY_QUEUE_WORKERS", default_value_t = 2)]
     workers: usize,
 
+    /// Proxy upstream, bisa diulang atau dipisah koma (http://, socks5://, user:pass@ didukung)
+    #[arg(long = "proxy", env = "EAY_PROXIES", value_delimiter = ',')]
+    proxies: Vec<String>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -133,6 +137,7 @@ async fn main() -> Result<()> {
     config.recipes_dir = cli.recipes;
     config.queue_url = cli.queue_url;
     config.queue_workers = cli.workers;
+    config.proxies = cli.proxies;
 
     if let Commands::Daemon { host, port, interval } = &cli.command {
         config.http_host = host.clone();

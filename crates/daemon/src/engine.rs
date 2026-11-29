@@ -40,7 +40,7 @@ impl EngineRuntime {
         let storage = SqliteStorage::open(&config.db_path)?;
         let queue = crate::queue::open_queue(config.queue_url.as_deref(), &config.db_path)?;
         let fetcher = Arc::new(HttpFetcher::new(
-            ProxyPool::new(),
+            ProxyPool::from_proxies(config.proxies.clone()),
             Duration::from_millis(800),
         ));
         let extractor = Arc::new(DefaultExtractor::new());
@@ -70,6 +70,10 @@ impl EngineRuntime {
         &self.config
     }
 
+    pub fn proxy_health(&self) -> Vec<eay_scraper_fetcher::proxy::ProxyHealth> {
+        self.fetcher.proxy_health()
+    }
+
     pub fn queue(&self) -> &Arc<dyn QueueBackend> {
         &self.queue
     }
@@ -88,6 +92,8 @@ impl EngineRuntime {
                 })?;
                 let batch = self.run_provider(&recipe).await?;
                 // Semua item gagal = kemungkinan situs down/ban -> retry nanti
+                metrics::counter!("eay_articles_saved_total", "provider" => provider_id.clone())
+                    .increment(batch.new_items as u64);
                 if batch.new_items == 0 && batch.failed_items > 0 {
                     return Err(eay_scraper_core::ScraperError::Internal(format!(
                         "all {} items failed for {provider_id}",
@@ -126,6 +132,12 @@ impl EngineRuntime {
                 Ok(()) => self.queue.ack(&job.id).await,
                 Err(e) => self.queue.nack(&job.id, &e.to_string()).await,
             };
+            let kind_label = match &job.kind {
+                JobKind::Provider { .. } => "provider",
+                JobKind::Url { .. } => "url",
+            };
+            metrics::counter!("eay_jobs_total", "kind" => kind_label, "ok" => outcome.is_ok().to_string()).increment(1);
+            metrics::histogram!("eay_job_duration_seconds", "kind" => kind_label).record(started.elapsed().as_secs_f64());
             info!(
                 worker = %worker_id, job = %job.id, attempt = job.attempts, max = job.max_attempts,
                 ms = started.elapsed().as_millis() as u64, ok = outcome.is_ok(),

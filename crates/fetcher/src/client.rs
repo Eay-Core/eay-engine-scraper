@@ -26,26 +26,43 @@ const USER_AGENTS: &[&str] = &[
 #[derive(Clone)]
 pub struct HttpFetcher {
     client: Client,
+    /// Satu client per proxy (reqwest mengikat proxy ke client), key = URL proxy
+    proxy_clients: std::sync::Arc<std::collections::HashMap<String, Client>>,
     proxy_pool: ProxyPool,
     limiter: DomainRateLimiter,
     max_retries: u32,
 }
 
 impl HttpFetcher {
+    /// Panic bila URL proxy tidak valid — validasi konfigurasi saat startup, bukan saat request
     pub fn new(proxy_pool: ProxyPool, default_delay: Duration) -> Self {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(20))
-            .pool_idle_timeout(Duration::from_secs(60))
-            .pool_max_idle_per_host(10)
-            .build()
-            .expect("Failed to build HTTP client");
+        let builder = || {
+            Client::builder()
+                .timeout(Duration::from_secs(20))
+                .pool_idle_timeout(Duration::from_secs(60))
+                .pool_max_idle_per_host(10)
+        };
+        let client = builder().build().expect("Failed to build HTTP client");
+        let proxy_clients = proxy_pool
+            .urls()
+            .map(|u| {
+                let proxy = reqwest::Proxy::all(u)
+                    .unwrap_or_else(|e| panic!("invalid proxy {}: {e}", crate::proxy::redact(u)));
+                (u.to_string(), builder().proxy(proxy).build().expect("Failed to build proxy client"))
+            })
+            .collect();
 
         Self {
             client,
+            proxy_clients: std::sync::Arc::new(proxy_clients),
             proxy_pool,
             limiter: DomainRateLimiter::new(default_delay),
             max_retries: 3,
         }
+    }
+
+    pub fn proxy_health(&self) -> Vec<crate::proxy::ProxyHealth> {
+        self.proxy_pool.health()
     }
 
     /// Pilih User-Agent acak untuk evasive anti-scraping
@@ -91,12 +108,35 @@ impl HttpFetcher {
             attempt += 1;
             debug!("Fetching URL: {} (attempt {}/{})", url, attempt, self.max_retries);
 
-            let req_builder = self.client.get(url).headers(self.build_headers());
-            if let Some(proxy_addr) = self.proxy_pool.next_proxy() {
-                debug!("Using proxy {} for {}", proxy_addr, url);
+            let proxy = self.proxy_pool.next_proxy();
+            let client = proxy.as_ref().and_then(|p| self.proxy_clients.get(p)).unwrap_or(&self.client);
+            let proxy_label = proxy.as_deref().map(crate::proxy::redact).unwrap_or_else(|| "direct".into());
+            let started = std::time::Instant::now();
+
+            let result = client.get(url).headers(self.build_headers()).send().await;
+            let status_label = match &result {
+                Ok(r) => r.status().as_u16().to_string(),
+                Err(e) if e.is_timeout() => "timeout".into(),
+                Err(_) => "error".into(),
+            };
+            metrics::counter!("eay_http_requests_total", "domain" => domain.to_string(), "status" => status_label.clone())
+                .increment(1);
+            metrics::histogram!("eay_http_request_duration_seconds", "proxy" => proxy_label.clone())
+                .record(started.elapsed().as_secs_f64());
+
+            // 403/407/429 dari proxy = kemungkinan proxy diblokir/kredensial salah
+            let proxy_ok = matches!(&result, Ok(r) if !matches!(r.status().as_u16(), 403 | 407 | 429));
+            if let Some(p) = &proxy {
+                if proxy_ok {
+                    self.proxy_pool.report_success(p);
+                } else {
+                    self.proxy_pool.report_failure(p);
+                }
+                metrics::counter!("eay_proxy_requests_total", "proxy" => proxy_label, "ok" => proxy_ok.to_string())
+                    .increment(1);
             }
 
-            match req_builder.send().await {
+            match result {
                 Ok(resp) => {
                     let status = resp.status();
                     if status.is_success() {

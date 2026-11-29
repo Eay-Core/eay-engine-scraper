@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
+use metrics_exporter_prometheus::PrometheusHandle;
 use tracing::info;
 
 #[derive(Debug, Deserialize)]
@@ -35,7 +36,25 @@ pub struct HealthResponse {
 }
 
 pub fn create_router(runtime: Arc<EngineRuntime>) -> Router {
-    Router::new()
+    create_router_with_metrics(runtime, None)
+}
+
+/// `metrics`: handle recorder Prometheus global; `None` = endpoint /metrics tidak dipasang
+pub fn create_router_with_metrics(runtime: Arc<EngineRuntime>, metrics: Option<PrometheusHandle>) -> Router {
+    let router = match metrics {
+        Some(handle) => Router::new().route(
+            "/metrics",
+            get(move |State(rt): State<Arc<EngineRuntime>>| {
+                let handle = handle.clone();
+                async move { metrics_handler(rt, handle).await }
+            }),
+        ),
+        None => Router::new(),
+    };
+    router
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/readyz", get(readyz_handler))
+        .route("/api/v1/proxies", get(proxies_handler))
         .route("/health", get(health_handler))
         .route("/api/v1/articles", get(list_articles_handler))
         .route("/api/v1/articles/:id", get(get_article_handler))
@@ -247,8 +266,72 @@ async fn dead_letters_handler(
     }
 }
 
+/// Pasang recorder Prometheus global. Hanya sekali per proses; panggilan kedua mengembalikan `None`.
+pub fn install_metrics() -> Option<PrometheusHandle> {
+    let handle = metrics_exporter_prometheus::PrometheusBuilder::new()
+        .install_recorder()
+        .map_err(|e| tracing::warn!("metrics recorder not installed: {e}"))
+        .ok()?;
+    // Upkeep wajib berkala agar histogram tidak tumbuh tanpa batas
+    let h = handle.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+        loop {
+            tick.tick().await;
+            h.run_upkeep();
+        }
+    });
+    Some(handle)
+}
+
+async fn metrics_handler(runtime: Arc<EngineRuntime>, handle: PrometheusHandle) -> impl IntoResponse {
+    // Gauge state di-refresh saat scrape, bukan di hot path
+    if let Ok(q) = runtime.queue().stats().await {
+        for (state, n) in [("pending", q.pending), ("leased", q.leased), ("done", q.done), ("dead", q.dead)] {
+            metrics::gauge!("eay_queue_jobs", "state" => state).set(n as f64);
+        }
+    }
+    for p in runtime.proxy_health() {
+        metrics::gauge!("eay_proxy_health_score", "proxy" => p.label.clone()).set(p.score);
+        metrics::gauge!("eay_proxy_healthy", "proxy" => p.label).set(if p.healthy { 1.0 } else { 0.0 });
+    }
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/plain; version=0.0.4")],
+        handle.render(),
+    )
+}
+
+/// Ready = storage dan antrean bisa diakses
+async fn readyz_handler(State(runtime): State<Arc<EngineRuntime>>) -> impl IntoResponse {
+    let storage = runtime.storage().count_articles(None).await.map(|_| ());
+    let queue = runtime.queue().stats().await.map(|_| ());
+    match (storage, queue) {
+        (Ok(()), Ok(())) => (StatusCode::OK, Json(serde_json::json!({ "status": "ready" }))),
+        (s, q) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({
+                "status": "not_ready",
+                "storage": s.err().map(|e| e.to_string()),
+                "queue": q.err().map(|e| e.to_string()),
+            })),
+        ),
+    }
+}
+
+async fn proxies_handler(State(runtime): State<Arc<EngineRuntime>>) -> impl IntoResponse {
+    let list: Vec<_> = runtime
+        .proxy_health()
+        .into_iter()
+        .map(|p| serde_json::json!({
+            "proxy": p.label, "healthy": p.healthy, "score": p.score,
+            "successes": p.successes, "failures": p.failures,
+        }))
+        .collect();
+    Json(list)
+}
+
 pub async fn run_server(runtime: Arc<EngineRuntime>, host: &str, port: u16) -> anyhow::Result<()> {
-    let app = create_router(runtime);
+    let app = create_router_with_metrics(runtime, install_metrics());
     let addr = format!("{}:{}", host, port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     info!("HTTP Control Plane listening on http://{}", addr);

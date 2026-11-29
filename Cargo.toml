@@ -34,7 +34,7 @@ serde_json = "1.0"
 serde_yaml = "0.9"
 
 # Web, HTTP & Parsing
-reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "brotli", "rustls-tls", "cookies"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "brotli", "rustls-tls", "cookies", "socks"] }
 scraper = "0.20"
 rss = "2.0"
 atom_syndication = "0.12"
