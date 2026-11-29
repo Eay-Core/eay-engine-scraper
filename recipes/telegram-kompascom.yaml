@@ -1,4 +1,4 @@
-# Channel Telegram publik: https://t.me/s/<channel> (channel harus mengaktifkan preview web)
+# Public Telegram channel: https://t.me/s/<channel> (the channel must have web preview enabled)
 id: "telegram-kompascom"
 name: "Telegram: Kompas.com"
 base_url: "https://t.me"

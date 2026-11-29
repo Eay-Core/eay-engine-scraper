@@ -1,4 +1,4 @@
-# Channel YouTube: feed resmi per channel, ganti channel_id untuk channel lain
+# YouTube channel: official per-channel feed; change channel_id for another channel
 id: "youtube-abc-news"
 name: "YouTube: ABC News"
 base_url: "https://www.youtube.com"

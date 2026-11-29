@@ -1,4 +1,4 @@
-# Topic monitoring: ganti `q=` untuk topik lain. Item berisi judul + sumber, link ke artikel asli.
+# Topic monitoring: change `q=` for another topic. Items carry title + source and link to the original article.
 id: "google-news-ekonomi-id"
 name: "Google News: ekonomi Indonesia"
 base_url: "https://news.google.com"

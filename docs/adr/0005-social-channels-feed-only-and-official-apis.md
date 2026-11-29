@@ -2,13 +2,13 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-29
-- **Context**: Pengguna ingin memperluas sumber ke sosial media. Isi post sosial biasanya sudah lengkap di Feed, sehingga membuka halaman tiap item (mode `article`) boros dan hasil ekstraksinya buruk. Sebagian platform menyediakan Feed publik (YouTube, Mastodon, Bluesky, halaman web channel Telegram); platform Meta (Threads, Instagram), X, TikTok, dan Facebook menaruh konten di balik login dan melarang scraping di ToS.
+- **Context**: Users want to extend sources to social media. Social posts are usually complete inside the Feed, so opening each item's page (`article` mode) is wasteful and extracts poorly. Some platforms offer public Feeds (YouTube, Mastodon, Bluesky, Telegram channel web previews). Meta platforms (Threads, Instagram), X, TikTok and Facebook put content behind login and forbid scraping in their ToS.
 - **Decision**:
-  1. Tambah Ingest Mode `feed_only` pada Recipe: item Feed disimpan langsung sebagai Article.
-  2. Perlakukan halaman `t.me/s/<channel>` sebagai format Feed ketiga setelah RSS dan Atom.
-  3. Threads dan Instagram hanya lewat API resmi Meta, dengan skema Feed `meta-threads://` dan `meta-instagram://`. Token dibaca dari env (`EAY_THREADS_TOKEN`, `EAY_INSTAGRAM_TOKEN`), tidak pernah dari file Recipe, dan tidak pernah ditulis ke log.
-  4. Tidak membangun scraper untuk konten di balik login (X, TikTok, Facebook, akun Meta milik orang lain).
+  1. Add the `feed_only` Ingest Mode to Recipes: Feed items are stored directly as Articles.
+  2. Treat `t.me/s/<channel>` pages as a third Feed format after RSS and Atom.
+  3. Support Threads and Instagram only through Meta's official APIs, via the `meta-threads://` and `meta-instagram://` Feed schemes. Tokens come from env (`EAY_THREADS_TOKEN`, `EAY_INSTAGRAM_TOKEN`), never from Recipe files, and are never logged.
+  4. Do not build scrapers for content behind login (X, TikTok, Facebook, other people's Meta accounts).
 - **Consequences**:
-  - Positif: channel baru cukup berupa Recipe YAML; tanpa risiko akun atau IP diblokir karena melanggar ToS.
-  - Negatif: Threads dan Instagram terbatas pada akun pemegang token; token harus diperbarui tiap 60 hari.
-  - Negatif: channel Telegram yang tidak mengaktifkan preview web tidak bisa dibaca.
+  - Positive: a new Channel is just a YAML Recipe, with no risk of accounts or IPs being banned for ToS violations.
+  - Negative: Threads and Instagram are limited to the token holder's account, and tokens must be refreshed every 60 days.
+  - Negative: Telegram channels without web preview enabled cannot be read.

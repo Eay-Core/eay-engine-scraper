@@ -1,59 +1,59 @@
 # Glossary: eay-engine-scraper
 
-Definisi istilah domain untuk sistem penelusuran, pengumpulan, dan normalisasi konten (news & web scraping engine). Dokumen ini berfokus murni pada konsep domain tanpa detail teknis implementasi tertentu.
+Domain terms for the content discovery, collection and normalization system (news & web scraping engine). This document covers domain concepts only, not implementation details.
 
 ---
 
 ### Provider
-Entitas media, portal berita, atau sumber web pihak ketiga (misalnya CNBC Indonesia, Liputan6, Reuters) yang mempublikasikan konten secara berkala.
+A media outlet, news portal or third-party web source (e.g. CNBC Indonesia, Liputan6, Reuters) that publishes content regularly.
 
 ### Feed
-Koleksi terstruktur metadata publikasi berkala dari sebuah Provider (seperti RSS 2.0, Atom feed, atau JSON Feed) yang memuat daftar tautan artikel terbaru.
+A structured, regularly updated list of publication metadata from a Provider (RSS 2.0, Atom, JSON Feed, a public Telegram channel page, or an official platform API) that links to its latest items.
 
 ### Recipe
-Spesifikasi aturan deklaratif yang memetakan struktur situs web Provider ke model data kanonikal. Recipe mendefinisikan titik awal penelusuran (Feed URL / crawl targets), CSS selector untuk konten (judul, badan artikel, tanggal terbit, pengarang, tag), serta aturan sanitasi elemen yang perlu dibuang (iklan, rekomendasi baca juga, widget).
+A declarative rule set that maps a Provider's site structure to the canonical data model. A Recipe defines where discovery starts (Feed URLs / crawl targets), CSS selectors for content (title, body, publish date, author, tags), and which elements to strip (ads, "read also" blocks, widgets).
 
 ### Article
-Representasi data berita atau tulisan yang telah dinormalisasi dari sebuah Provider, mencakup judul, teks isi bersih (plain text & markdown/HTML bersih), tautan sumber kanonikal, tanggal publikasi, metadata penulis, dan daftar tag/topik.
+A normalized news item or post from a Provider: title, clean body text (plain text and clean HTML), canonical source link, publish date, author metadata and tags.
 
 ### Canonical URL
-Bentuk standar dan unik dari sebuah URL setelah membersihkan parameter pelacak (*query tracking* seperti `utm_*`, `fbclid`, sesi, dan token referral) serta menyelesaikan redirect, yang digunakan sebagai identitas primer dokumen.
+The standard, unique form of a URL after removing tracking parameters (`utm_*`, `fbclid`, session and referral tokens) and resolving redirects. It is the primary identity of a document.
 
 ### Content Fingerprint
-Nilai ringkasan hash atau identifikasi khas dari konten artikel atau URL kanonikal yang digunakan untuk mengenali duplikasi artikel di seluruh siklus scraping.
+A hash or other unique identifier of an Article's content or Canonical URL, used to detect duplicates across scraping cycles.
 
 ### Deduplication
-Proses verifikasi apakah sebuah artikel sudah pernah diambil dan diproses sebelumnya guna mencegah pengambilan berulang, penghematan bandwidth, serta mencegah redundansi data pada penyimpanan.
+Checking whether an Article has already been fetched and processed, to avoid repeat fetches, save bandwidth and keep storage free of duplicates.
 
 ### Ingestion Pipeline
-Rangkaian tahapan terurut mulai dari penemuan URL (*discovery*), pengunduhan konten mentah (*fetching*), ekstraksi data berstruktur (*extracting*), normalisasi dan sanitasi (*normalizing*), hingga persistensi (*storage/sink*).
+The ordered stages from URL discovery, through raw content fetching, structured extraction, normalization and sanitization, to persistence (storage/sink).
 
 ### Fetcher
-Komponen yang bertugas mengambil muatan mentah (raw bytes / HTML / XML) dari target URL di internet dengan mematuhi etika penelusuran (rate limiting) dan mekanisme ketahanan jaringan (retry, backoff, proxy).
+The component that retrieves raw payloads (bytes / HTML / XML) from target URLs while respecting crawl etiquette (rate limiting) and network resilience (retry, backoff, proxy).
 
 ### Extractor
-Komponen yang membedah muatan mentah menjadi struktur Article berdasarkan aturan Recipe spesifik atau menggunakan heuristik keterbacaan (*readability algorithm*) ketika Recipe spesifik tidak tersedia.
+The component that turns a raw payload into an Article using a Provider-specific Recipe, or a readability heuristic when no Recipe applies.
 
 ### Sink
-Muara atau saluran tujuan pengiriman data Article yang telah diproses dan tervalidasi (seperti database lokal, message queue, atau plugin API).
+The destination for processed, validated Articles (a local database, message queue or plugin API).
 
 ### Ingest Mode
-Cara sebuah Recipe mengambil isi: `article` membuka halaman setiap item Feed lalu menjalankan Extractor; `feed_only` menyimpan item Feed apa adanya sebagai Article tanpa membuka halaman (untuk channel sosial, Feed topik, atau Provider yang memblokir halaman artikel).
+How a Recipe obtains content. `article` opens the page of every Feed item and runs the Extractor. `feed_only` stores each Feed item as an Article without opening the page (for Channels, topic Feeds, or Providers that block article pages).
 
 ### Channel
-Sumber non-portal-berita yang diakses lewat Feed atau API resmi, seperti akun YouTube, Mastodon, Bluesky, channel Telegram publik, atau akun Threads/Instagram milik pemegang token. Channel selalu memakai Ingest Mode `feed_only`.
+A non-news-portal source reached through a Feed or an official API, such as a YouTube, Mastodon or Bluesky account, a public Telegram channel, or the token holder's own Threads/Instagram account. Channels always use the `feed_only` Ingest Mode.
 
 ### Renderer
-Komponen yang membuka halaman di headless browser dan mengembalikan HTML setelah JavaScript dijalankan. Dipakai untuk Recipe yang membutuhkan rendering sisi klien; bila gagal, Fetcher biasa menjadi cadangan.
+The component that opens a page in a headless browser and returns the HTML after JavaScript has run. Used for Recipes that need client-side rendering; the regular Fetcher is the fallback when rendering fails.
 
 ### Job
-Satu unit pekerjaan dalam antrean: sweep satu Provider, scrape satu URL, atau crawl satu domain. Job dikunci (*lease*) oleh satu worker, lalu ditandai selesai, dijadwalkan ulang dengan jeda, atau dipindah ke dead-letter queue setelah percobaan habis.
+One unit of queued work: sweeping one Provider, scraping one URL, or crawling one domain. A Job is leased by one worker, then marked done, rescheduled with a delay, or moved to the Dead-Letter Queue once its attempts run out.
 
 ### Dead-Letter Queue (DLQ)
-Kumpulan Job yang gagal melebihi batas percobaan dan tidak dicoba lagi secara otomatis. Menjadi titik pemeriksaan manual untuk Provider yang rusak, diblokir, atau token yang kedaluwarsa.
+Jobs that failed more times than allowed and are no longer retried automatically. The place to inspect broken or blocked Providers and expired tokens.
 
 ### Crawler
-Komponen penemuan URL dalam satu domain: membaca robots.txt, sitemap, lalu mengikuti tautan sampai kedalaman tertentu sambil menghormati aturan robots dan menyesuaikan kecepatan per host. URL baru diteruskan sebagai Job.
+The URL discovery component for a single domain: it reads robots.txt and sitemaps, then follows links to a set depth while obeying robots rules and adapting its pace per host. New URLs become Jobs.
 
 ### Proxy Pool
-Kumpulan proxy upstream yang dipakai bergiliran oleh Fetcher dan Renderer. Proxy yang gagal berturut-turut dikarantina sementara; engine tidak pernah beralih ke koneksi langsung saat semua proxy bermasalah.
+The upstream proxies the Fetcher and Renderer rotate through. A proxy that fails repeatedly is quarantined for a while; the engine never switches to a direct connection when every proxy is unhealthy.

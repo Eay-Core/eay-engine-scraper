@@ -1,5 +1,5 @@
-# Post Instagram akun Business/Creator pemegang token (Instagram API with Instagram Login).
-# Butuh env EAY_INSTAGRAM_TOKEN (long-lived, 60 hari). Lihat docs/meta-setup.md.
+# Instagram posts of the token holder's Business/Creator account (Instagram API with Instagram Login).
+# Needs env EAY_INSTAGRAM_TOKEN (long-lived, 60 days). See docs/meta-setup.md.
 id: "instagram-me"
 name: "Instagram: akun sendiri"
 base_url: "https://www.instagram.com"

@@ -1,4 +1,4 @@
-# Akun Mastodon: https://<instance>/@<user>.rss, bisa banyak akun di `feeds`
+# Mastodon account: https://<instance>/@<user>.rss; list several accounts under `feeds`
 id: "mastodon-social"
 name: "Mastodon: @Mastodon"
 base_url: "https://mastodon.social"

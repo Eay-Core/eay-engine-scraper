@@ -1,5 +1,5 @@
-# Halaman artikel Tempo membalas 403 ke HTTP biasa; RSS memuat judul + ringkasan, jadi feed_only.
-# Untuk isi lengkap: ganti ke mode article + requires_js: true (render via Chrome).
+# Tempo article pages return 403 to plain HTTP; the RSS carries title + summary, so feed_only.
+# For full text: switch to mode article + requires_js: true (render through Chrome).
 id: "tempo"
 name: "Tempo"
 base_url: "https://www.tempo.co"

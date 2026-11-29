@@ -1,5 +1,5 @@
-# Post Threads milik akun pemegang token (Threads API resmi).
-# Butuh env EAY_THREADS_TOKEN (long-lived, 60 hari). Lihat docs/meta-setup.md.
+# Threads posts of the token holder's account (official Threads API).
+# Needs env EAY_THREADS_TOKEN (long-lived, 60 days). See docs/meta-setup.md.
 id: "threads-me"
 name: "Threads: akun sendiri"
 base_url: "https://www.threads.com"
