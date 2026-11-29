@@ -86,8 +86,9 @@ impl StorageSink for SqliteStorage {
     async fn save_article(&self, article: &Article) -> Result<()> {
         let article_clone = article.clone();
         let conn_arc = Arc::clone(&self.conn);
+        let started = std::time::Instant::now();
 
-        tokio::task::spawn_blocking(move || {
+        let res = tokio::task::spawn_blocking(move || {
             let conn = conn_arc.lock().map_err(|_| {
                 ScraperError::Storage("Mutex poison error on SQLite connection".into())
             })?;
@@ -134,7 +135,10 @@ impl StorageSink for SqliteStorage {
             Ok(())
         })
         .await
-        .map_err(|e| ScraperError::Internal(format!("Join error: {}", e)))?
+        .map_err(|e| ScraperError::Internal(format!("Join error: {}", e)))?;
+        metrics::histogram!("eay_storage_write_duration_seconds", "ok" => res.is_ok().to_string())
+            .record(started.elapsed().as_secs_f64());
+        res
     }
 
     async fn get_articles(

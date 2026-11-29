@@ -32,6 +32,9 @@ pub enum ScraperError {
     #[error("Proxy error: {0}")]
     Proxy(String),
 
+    #[error("Render error: {0}")]
+    Render(String),
+
     #[error("Internal error: {0}")]
     Internal(String),
 }

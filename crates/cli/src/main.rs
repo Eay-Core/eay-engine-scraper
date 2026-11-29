@@ -22,6 +22,18 @@ struct Cli {
     #[arg(short, long, default_value = "recipes")]
     recipes: String,
 
+    /// Backend antrean job: sqlite://<path> | memory:// (default: SQLite di --db)
+    #[arg(long, env = "EAY_QUEUE_URL")]
+    queue_url: Option<String>,
+
+    /// Jumlah worker antrean per proses
+    #[arg(long, env = "EAY_QUEUE_WORKERS", default_value_t = 2)]
+    workers: usize,
+
+    /// Proxy upstream, bisa diulang atau dipisah koma (http://, socks5://, user:pass@ didukung)
+    #[arg(long = "proxy", env = "EAY_PROXIES", value_delimiter = ',')]
+    proxies: Vec<String>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -51,6 +63,27 @@ enum Commands {
     /// Jalankan scraping satu putaran untuk satu provider tertentu (misal: cnbc-indonesia)
     ScrapeProvider {
         provider_id: String,
+    },
+
+    /// Temukan URL di sebuah domain via robots.txt, sitemap, dan link following
+    Crawl {
+        /// Domain atau URL root, misal `example.com`
+        target: String,
+
+        /// Kedalaman link following (0 = sitemap saja)
+        #[arg(long, default_value_t = 1)]
+        depth: u32,
+
+        #[arg(long, default_value_t = 500)]
+        max_pages: usize,
+
+        /// Recipe yang dipakai saat URL hasil crawl di-scrape
+        #[arg(short, long)]
+        recipe: Option<String>,
+
+        /// Masukkan URL baru ke antrean (diproses oleh daemon)
+        #[arg(long)]
+        enqueue: bool,
     },
 
     /// Tampilkan daftar semua recipe yang terdeteksi
@@ -102,17 +135,21 @@ async fn main() -> Result<()> {
     let mut config = DaemonConfig::default();
     config.db_path = cli.db;
     config.recipes_dir = cli.recipes;
+    config.queue_url = cli.queue_url;
+    config.queue_workers = cli.workers;
+    config.proxies = cli.proxies;
+
+    if let Commands::Daemon { host, port, interval } = &cli.command {
+        config.http_host = host.clone();
+        config.http_port = *port;
+        config.scrape_interval_secs = *interval;
+    }
 
     let runtime = Arc::new(EngineRuntime::new(config.clone()).await?);
 
     match cli.command {
-        Commands::Daemon { host, port, interval } => {
+        Commands::Daemon { host, port, .. } => {
             info!("Starting EAY Engine Scraper Daemon on {}:{}", host, port);
-            let mut daemon_cfg = config;
-            daemon_cfg.http_host = host.clone();
-            daemon_cfg.http_port = port;
-            daemon_cfg.scrape_interval_secs = interval;
-
             let rt_clone = Arc::clone(&runtime);
             tokio::spawn(async move {
                 rt_clone.start_background_loop().await;
@@ -148,6 +185,20 @@ async fn main() -> Result<()> {
                 println!("   Failed:           {}", batch.failed_items);
             } else {
                 eprintln!("❌ Error: Recipe [{}] not found in recipes directory", provider_id);
+            }
+        }
+
+        Commands::Crawl { target, depth, max_pages, recipe, enqueue } => {
+            println!("🕷️  Crawling {} (depth {}, max {} pages)", target, depth, max_pages);
+            let cfg = eay_scraper_fetcher::CrawlConfig { max_depth: depth, max_pages, ..Default::default() };
+            let report = runtime.crawl_domain(&target, cfg, recipe.as_deref(), enqueue).await?;
+            for d in &report.urls {
+                let lastmod = d.lastmod.map(|t| t.format("%Y-%m-%d").to_string()).unwrap_or_default();
+                println!("  [d{}] {:10} {}", d.depth, lastmod, d.url);
+            }
+            println!("\n📊 Discovered: {}", report.discovered);
+            if enqueue {
+                println!("   Already stored: {}, Enqueued: {}", report.already_stored, report.enqueued);
             }
         }
 
