@@ -1,0 +1,11 @@
+# Public Telegram channel: https://t.me/s/<channel> (the channel must have web preview enabled)
+id: "telegram-kompascom"
+name: "Telegram: Kompas.com"
+base_url: "https://t.me"
+category: "social"
+country: "ID"
+rate_limit_ms: 3000
+mode: feed_only
+feeds:
+  - "https://t.me/s/kompascom"
+selectors: {}

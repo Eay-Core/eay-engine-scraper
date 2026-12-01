@@ -251,6 +251,12 @@ fn extract_readability_content(document: &Html) -> (String, Option<String>) {
     (String::new(), None)
 }
 
+/// Ubah potongan HTML (misal isi item feed) jadi teks polos dengan spasi rapi
+pub fn html_to_text(html: &str) -> String {
+    let frag = Html::parse_fragment(html);
+    clean_whitespace(&frag.root_element().text().collect::<Vec<_>>().join(" "))
+}
+
 fn clean_whitespace(input: &str) -> String {
     let re = Regex::new(r"\s+").unwrap();
     re.replace_all(input.trim(), " ").to_string()

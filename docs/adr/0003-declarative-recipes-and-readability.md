@@ -2,11 +2,11 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-26
-- **Context**: Portal berita sering mengubah format layout HTML mereka. Jika selector di-hardcode ke dalam kode Rust, setiap perubahan layout memerlukan kompilasi dan deployment ulang aplikasi. Di sisi lain, untuk website umum tanpa recipe khusus, engine tetap harus mampu mengekstrak konten artikel.
+- **Context**: News portals change their HTML layout often. Selectors hardcoded in Rust would need a rebuild and redeploy for every layout change. For generic sites without a Recipe, the engine must still extract article content.
 - **Decision**:
-  1. **Declarative Recipe (YAML)**: Aturan scraping per provider (RSS endpoint, target pattern, selector title, selector content, selector author, selectors to drop) disimpan dalam file YAML di direktori `recipes/`.
-  2. **Hot-reloading**: Engine memantau folder `recipes/` atau membaca saat startup sehingga pengguna/admin bisa menambahkan provider baru (misal `kompas.yaml`, `detik.yaml`, `bloomberg.yaml`) secara instan tanpa compile ulang.
-  3. **Auto-Readability Fallback**: Bila selector CSS tidak cocok atau recipe tidak terdefinisi, sistem secara otomatis mengekstrak konten menggunakan algoritma heuristik berbasis kepadatan teks (Text Density & Readability scoring).
+  1. **Declarative Recipe (YAML)**: per-Provider scraping rules (RSS endpoints, target patterns, title/content/author selectors, elements to drop) live in YAML files under `recipes/`.
+  2. **Hot-reloading**: the engine reads `recipes/` at startup and on reload, so users can add Providers (e.g. `kompas.yaml`, `detik.yaml`, `bloomberg.yaml`) instantly without rebuilding.
+  3. **Auto-Readability fallback**: when selectors don't match or no Recipe exists, the engine extracts content with a text-density readability heuristic.
 - **Consequences**:
-  - Penambahan dan penyesuaian provider sangat fleksibel dan dapat dikontribusikan oleh komunitas/pengguna tanpa keahlian Rust.
-  - Readability extractor memberikan jaminan ekstraksi bahkan saat layout provider berubah sebelum recipe diperbarui.
+  - Adding and tuning Providers is flexible and open to contributors without Rust knowledge.
+  - The readability extractor keeps extraction working when a Provider's layout changes before its Recipe is updated.

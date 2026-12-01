@@ -1,0 +1,11 @@
+# YouTube channel: official per-channel feed; change channel_id for another channel
+id: "youtube-abc-news"
+name: "YouTube: ABC News"
+base_url: "https://www.youtube.com"
+category: "video"
+country: "US"
+rate_limit_ms: 2000
+mode: feed_only
+feeds:
+  - "https://www.youtube.com/feeds/videos.xml?channel_id=UCBi2mrWuNuyYy4gbM6fU18Q"
+selectors: {}

@@ -1,103 +1,176 @@
 # EAY Engine Scraper (`eay-engine-scraper`)
 
-Engine modular berkecepatan tinggi dan berdaya tahan tinggi yang dibangun dengan **Rust & Tokio** untuk mengumpulkan, menormalisasi, dan mengekstraksi berita serta konten web apa pun di internet (multi-provider lokal seperti **CNBC Indonesia**, **Liputan6**, maupun media global seperti **BBC News**).
+A modular scraping engine in **Rust & Tokio** that collects, normalizes and stores news and web content: local news portals (detik, CNBC Indonesia, Liputan6, …), global media (BBC, The Guardian, …) and social channels (YouTube, Mastodon, Bluesky, Telegram, Threads, Instagram).
 
 ---
 
-## 🚀 Fitur Utama
+## 🚀 Features
 
-- **Modular Cargo Workspace**:
-  - `crates/core`: Model domain (`Article`, `Recipe`, `FeedItem`), normalisasi URL, deduplikasi SHA256, dan Readability heuristic extractor.
-  - `crates/fetcher`: HTTP Fetcher berbasis `reqwest` dengan pool koneksi, proxy pool rotator (HTTP/SOCKS5), per-domain rate limiter, dan evasive rotating User-Agents.
-  - `crates/storage-sqlite`: Storage sink thread-safe dengan deduplikasi O(1) B-Tree SQLite (WAL mode, memory cache).
-  - `crates/daemon`: Engine runtime dengan background continuous scheduler, config hot-reloader, dan REST API server (`axum`).
-  - `crates/cli`: Command Line Interface (`eay-scraper`) untuk eksekusi manual, dry-run provider, dan inspeksi database.
-- **Deduplikasi 2 Lapis**:
-  1. *Canonical URL Normalizer*: Membersihkan tracking UTM params (`utm_*`, `fbclid`, `gclid`, dll) dan menstandarkan format URL.
-  2. *URL Hash Store*: Hash SHA256 di-index unik pada SQLite untuk mengeliminasi fetch berulang (*short-circuit*).
-- **Declarative Hot-Reloadable Recipes (YAML)**:
-  - Menambah atau memperbarui selektor provider baru cukup meletakkan file `.yaml` di folder `recipes/` tanpa perlu compile ulang.
-- **Auto-Readability Fallback**:
-  - Jika selektor CSS tidak cocok atau recipe belum dibuat, engine otomatis membedah struktur HTML dan mengekstrak judul, gambar utama, dan badan artikel menggunakan algoritma densitas teks.
-- **REST Control Plane (`axum`)**:
-  - `/health`: Cek status, jumlah artikel, dan loaded recipes.
-  - `/api/v1/articles`: List artikel tersimpan dengan pagination & filter provider.
-  - `/api/v1/articles/:id`: Detail artikel lengkap.
-  - `/api/v1/recipes`: Daftar recipe aktif.
-  - `/api/v1/recipes/reload`: Hot-reload folder recipes saat runtime.
-  - `/api/v1/scrape/url`: Eksekusi scraping instan untuk URL tertentu.
-  - `/api/v1/scrape/provider/:id`: Trigger scraping batch provider via API.
+- **Hot-reloadable YAML Recipes**: add or change a Provider with a `.yaml` file in `recipes/`, no rebuild.
+- **Two ingest modes**:
+  - `article` (default): Feed → open page → Extractor (CSS selectors, Readability fallback).
+  - `feed_only`: store Feed items directly. For social media, topic Feeds and sites that block article pages.
+- **Headless rendering**: `requires_js: true` Recipes render through Chrome (CDP) with stealth (masks `navigator.webdriver`, UA, WebGL, viewport jitter). Falls back to HTTP on failure.
+- **Job queue + worker pool**: the scheduler enqueues Jobs; N workers run them with leases, retry backoff and a dead-letter queue. The backend is picked from config (SQLite by default, no extra service).
+- **Crawler**: robots.txt (RFC 9309) → sitemaps (index, gzip, Google News, text) → link following, with adaptive per-host politeness.
+- **Proxy pool**: HTTP/HTTPS/SOCKS5, health scoring, automatic quarantine, never falls back to your real IP.
+- **Telemetry**: Prometheus `/metrics`, Kubernetes probes `/healthz` and `/readyz`.
+- **Two-level deduplication**: Canonical URL (drops `utm_*`, `fbclid`, …) plus a unique SHA256 hash in SQLite.
 
----
+### Workspace layout
 
-## 🛠️ Cara Menjalankan
-
-### 1. Build Proyek
-```bash
-cargo build --release
 ```
-
-### 2. Tampilkan Daftar Provider / Recipe
-```bash
-./target/release/eay-scraper list-recipes
-```
-
-### 3. Eksekusi Scrape Satu Provider (Contoh: CNBC Indonesia)
-```bash
-./target/release/eay-scraper scrape-provider cnbc-indonesia
-```
-
-### 4. Scrape Satu URL Berita Spesifik (Contoh: Liputan6 / BBC)
-```bash
-./target/release/eay-scraper scrape-url "https://www.liputan6.com/news/read/8343373/mako-korpasgat-tni-au-di-pancoran-terbakar" --recipe liputan6
-```
-
-### 5. Tampilkan Artikel yang Tersimpan di SQLite
-```bash
-./target/release/eay-scraper list-articles --limit 10
-```
-
-### 6. Jalankan Daemon Mode (Continuous Background Scraping + HTTP Server)
-```bash
-./target/release/eay-scraper daemon --host 127.0.0.1 --port 8089 --interval 300
+crates/
+├── core/            # domain model, traits (Fetcher, Extractor, StorageSink, PageRenderer, QueueBackend), URL normalizer, Readability
+├── fetcher/         # HTTP fetcher, proxy pool, rate limiter, Feed parsers (RSS/Atom/Telegram/Meta), crawler, ChromeRenderer (feature `headless`)
+├── storage-sqlite/  # SQLite Sink + SqliteQueue
+├── daemon/          # engine runtime, workers, scheduler, REST API (axum)
+└── cli/             # `eay-scraper` binary
 ```
 
 ---
 
-## 📁 Format Recipe Deklaratif (`recipes/*.yaml`)
+## 🛠️ Running
 
-Setiap media baru dapat didaftarkan dengan membuat file YAML di direktori `recipes/`:
+```bash
+cargo build --release                         # with Chrome rendering (default)
+cargo build --release --no-default-features   # without chromiumoxide
+```
+
+Binary: `./target/release/eay-scraper`.
+
+| Command | What it does |
+|---|---|
+| `list-recipes` | List loaded Recipes |
+| `scrape-provider <id>` | Run one scraping pass for one Provider |
+| `scrape-url <url> [-r <recipe>]` | Scrape a single URL (debugging) |
+| `crawl <domain> [--depth N] [--max-pages N] [-r <recipe>] [--enqueue]` | Discover URLs via robots.txt, sitemaps and links |
+| `list-articles [-p <provider>] [-l N]` | Show stored Articles |
+| `add-recipe -i <id> -n <name> -b <base_url> [-f <feed>]` | Create a Recipe from the CLI |
+| `daemon [-H host] [-p port] [-i seconds]` | Scheduler + workers + REST API |
+
+### Global options
+
+| Flag | Env | Default | Notes |
+|---|---|---|---|
+| `-d, --db` | | `scraper.sqlite` | SQLite file (Articles + queue) |
+| `-r, --recipes` | | `recipes` | Recipe folder |
+| `--queue-url` | `EAY_QUEUE_URL` | SQLite in `--db` | `sqlite://<path>` or `memory://` |
+| `--workers` | `EAY_QUEUE_WORKERS` | `2` | Queue workers per process |
+| `--proxy` | `EAY_PROXIES` | direct | Repeat or comma-separate; `http://`, `socks5://`, `user:pass@` |
+| | `EAY_THREADS_TOKEN` | | Threads API token ([setup](docs/meta-setup.md)) |
+| | `EAY_INSTAGRAM_TOKEN` | | Instagram API token ([setup](docs/meta-setup.md)) |
+
+Daemon with 4 workers behind a proxy:
+
+```bash
+EAY_PROXIES=socks5://10.0.0.2:1080 ./target/release/eay-scraper --workers 4 daemon --port 8089 --interval 300
+```
+
+---
+
+## 🌐 REST API
+
+| Method & path | What it does |
+|---|---|
+| `GET /healthz` | Liveness |
+| `GET /readyz` | Storage and queue reachable (503 otherwise) |
+| `GET /metrics` | Prometheus |
+| `GET /health` | Status, Article count, Recipe count |
+| `GET /api/v1/articles?provider=&limit=&offset=` | List Articles |
+| `GET /api/v1/articles/:id` | Article detail |
+| `GET /api/v1/recipes` · `POST /api/v1/recipes` | List / save Recipes |
+| `POST /api/v1/recipes/reload` | Reload the Recipe folder |
+| `POST /api/v1/scrape/url` | Scrape one URL now (`{"url","recipe_id"}`) |
+| `POST /api/v1/scrape/provider/:id` | Enqueue a Provider Job → `202 {status, job_id}` |
+| `POST /api/v1/crawl` | Enqueue a crawl Job (`{"target","max_depth","max_pages","recipe_id"}`) → `202` |
+| `GET /api/v1/queue` | Job count per status |
+| `GET /api/v1/queue/dead?limit=` | Dead-letter queue contents |
+| `GET /api/v1/proxies` | Proxy health (credentials redacted) |
+
+`status` on queue endpoints is `queued`, or `already_queued` when the same Job is still waiting or running.
+
+---
+
+## 📁 Recipe format (`recipes/*.yaml`)
+
+### `article` mode (news portals)
 
 ```yaml
-id: "cnbc-indonesia"
-name: "CNBC Indonesia"
-base_url: "https://www.cnbcindonesia.com"
-category: "business"
+id: "detik"
+name: "detikNews"
+base_url: "https://news.detik.com"
+category: "news"
 country: "ID"
 rate_limit_ms: 1000
-requires_js: false
+requires_js: false          # true = render through Chrome (feature `headless`)
 feeds:
-  - "https://www.cnbcindonesia.com/market/rss"
-  - "https://www.cnbcindonesia.com/news/rss"
+  - "https://news.detik.com/berita/rss"
 selectors:
-  title: "h1.detail_title, h1"
-  content: "div.detail_text, article"
-  author: "div.author, span.name"
-  published_at: "div.date"
+  title: "h1.detail__title, h1"
+  content: "div.detail__body-text"
+  author: "div.detail__author"
+  published_at: "div.detail__date"
   summary: "meta[name='description']"
   top_image: "meta[property='og:image']"
-  tags: "div.detail__tag a"
-  drop_elements:
-    - "script"
-    - "style"
-    - ".baca-juga"
-    - ".ads-container"
+  tags: "div.detail__body-tag a"
+  drop_elements: ["script", "style", ".linksisip"]
+```
+
+Selectors that don't match fall back to the Readability heuristic. At most 15 new Articles are fetched per pass per Provider.
+
+### `feed_only` mode (social media & complete Feeds)
+
+Feed items are stored directly, without opening their links:
+
+| Channel | `feeds` format |
+|---|---|
+| YouTube | `https://www.youtube.com/feeds/videos.xml?channel_id=<id>` |
+| Mastodon | `https://<instance>/@<user>.rss` |
+| Bluesky | `https://bsky.app/profile/<handle>/rss` |
+| Telegram (public channel with web preview) | `https://t.me/s/<channel>` |
+| Google News (topic) | `https://news.google.com/rss/search?q=<query>&hl=id&gl=ID&ceid=ID:id` |
+| Media that block article pages | Regular RSS (title + summary) |
+| Threads (token holder's account) | `meta-threads://me` + `EAY_THREADS_TOKEN` |
+| Instagram (token holder's Business/Creator account) | `meta-instagram://me` + `EAY_INSTAGRAM_TOKEN` |
+
+```yaml
+id: "telegram-kompascom"
+name: "Telegram: Kompas.com"
+base_url: "https://t.me"
+mode: feed_only
+feeds:
+  - "https://t.me/s/kompascom"
+selectors: {}
+```
+
+X, TikTok, Facebook, and other people's Instagram/Threads accounts are **not supported**: their content sits behind login and their ToS forbid scraping. See [ADR 0005](docs/adr/0005-social-channels-feed-only-and-official-apis.md).
+
+### Built-in Recipes
+
+| Category | Recipes |
+|---|---|
+| Indonesian news | `antara-news`, `cnbc-indonesia`, `cnn-indonesia`, `detik`, `liputan6`, `okezone`, `republika`, `sindonews`, `tempo` (feed_only), `tribunnews` |
+| Global news | `al-jazeera`, `bbc-news`, `nytimes`, `the-guardian` |
+| Tech & crypto | `ars-technica`, `coindesk`, `cointelegraph`, `hackernews`, `techcrunch`, `the-verge`, `wired` |
+| Channels (feed_only) | `bluesky`, `google-news-ekonomi-id`, `mastodon-social`, `telegram-kompascom`, `youtube-abc-news`, `threads-me`, `instagram-me` |
+
+---
+
+## 🧪 Tests
+
+```bash
+cargo test --workspace                                   # unit + integration (local HTTP server)
+cargo test -p eay-scraper-fetcher -- --include-ignored   # + Chrome tests (needs Chrome installed)
 ```
 
 ---
 
 ## 📚 Domain & Architecture Docs
-- [GLOSSARY.md](./GLOSSARY.md): Definisi konsep domain (Provider, Feed, Recipe, Article, Deduplication, Sink, Extractor).
+- [GLOSSARY.md](./GLOSSARY.md): domain terms.
 - [ADR 0001: Modular Workspace Architecture](./docs/adr/0001-modular-workspace-architecture.md)
 - [ADR 0002: Deduplication and Canonical URL](./docs/adr/0002-deduplication-and-canonical-url.md)
 - [ADR 0003: Declarative YAML Recipes and Readability](./docs/adr/0003-declarative-recipes-and-readability.md)
+- [ADR 0004: Pluggable Job Queue with SQLite Default](./docs/adr/0004-pluggable-job-queue-sqlite-default.md)
+- [ADR 0005: Social Channels via feed_only and Official APIs](./docs/adr/0005-social-channels-feed-only-and-official-apis.md)
+- [Threads & Instagram setup](./docs/meta-setup.md)

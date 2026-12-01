@@ -38,6 +38,21 @@ pub struct Recipe {
     /// Apakah provider ini membutuhkan JS rendering headless browser
     #[serde(default)]
     pub requires_js: bool,
+
+    /// Cara mengambil isi: buka halaman artikel (`article`) atau pakai isi item feed apa adanya
+    /// (`feed_only`, untuk sosial media / feed yang sudah memuat isi lengkap)
+    #[serde(default)]
+    pub mode: IngestMode,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum IngestMode {
+    /// Feed -> fetch halaman -> extractor (default, untuk portal berita)
+    #[default]
+    Article,
+    /// Item feed langsung disimpan sebagai Article tanpa membuka link
+    FeedOnly,
 }
 
 fn default_rate_limit_ms() -> u64 {

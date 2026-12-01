@@ -1,0 +1,11 @@
+# Mastodon account: https://<instance>/@<user>.rss; list several accounts under `feeds`
+id: "mastodon-social"
+name: "Mastodon: @Mastodon"
+base_url: "https://mastodon.social"
+category: "social"
+country: "GLOBAL"
+rate_limit_ms: 2000
+mode: feed_only
+feeds:
+  - "https://mastodon.social/@Mastodon.rss"
+selectors: {}

@@ -1,0 +1,13 @@
+# Tempo article pages return 403 to plain HTTP; the RSS carries title + summary, so feed_only.
+# For full text: switch to mode article + requires_js: true (render through Chrome).
+id: "tempo"
+name: "Tempo"
+base_url: "https://www.tempo.co"
+category: "news"
+country: "ID"
+rate_limit_ms: 1500
+mode: feed_only
+feeds:
+  - "https://rss.tempo.co/nasional"
+  - "https://rss.tempo.co/bisnis"
+selectors: {}

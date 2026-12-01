@@ -1,0 +1,18 @@
+id: "tribunnews"
+name: "Tribunnews"
+base_url: "https://www.tribunnews.com"
+category: "news"
+country: "ID"
+rate_limit_ms: 1500
+feeds:
+  - "https://www.tribunnews.com/rss"
+selectors:
+  title: "h1"
+  content: "div.txt-article"
+  summary: "meta[name='description']"
+  top_image: "meta[property='og:image']"
+  drop_elements:
+    - "script"
+    - "style"
+    - ".baca"
+    - ".ads"

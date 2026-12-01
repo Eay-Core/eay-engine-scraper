@@ -1,0 +1,12 @@
+# Threads posts of the token holder's account (official Threads API).
+# Needs env EAY_THREADS_TOKEN (long-lived, 60 days). See docs/meta-setup.md.
+id: "threads-me"
+name: "Threads: akun sendiri"
+base_url: "https://www.threads.com"
+category: "social"
+country: "ID"
+rate_limit_ms: 2000
+mode: feed_only
+feeds:
+  - "meta-threads://me"
+selectors: {}
